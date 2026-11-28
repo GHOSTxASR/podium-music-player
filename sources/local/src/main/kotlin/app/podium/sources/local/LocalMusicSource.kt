@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -56,6 +57,7 @@ import app.podium.sources.api.SourceDescriptor
 import app.podium.sources.api.matching.TrackNormalizer
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -106,6 +108,9 @@ class LocalMusicSource(context: Context, private val scope: CoroutineScope) : Mu
     val tracksState: StateFlow<List<Track>?> = _tracks.asStateFlow()
     private var scanJob: Job? = null
 
+    /** Maps a track's providerKey (MediaStore id) to its folder relativePath, so we can list a folder's songs. */
+    private val trackFolder = mutableMapOf<String, String>()
+
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = refresh(debounceMs = 1_000)
     }
@@ -147,25 +152,7 @@ class LocalMusicSource(context: Context, private val scope: CoroutineScope) : Mu
 
     private fun scan(): List<Track> {
         val api30 = Build.VERSION.SDK_INT >= 30
-        val projection = buildList {
-            addAll(
-                listOf(
-                    MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
-                    MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.ARTIST_ID,
-                    MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.TRACK, MediaStore.Audio.Media.YEAR,
-                    MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.SIZE,
-                    MediaStore.MediaColumns.RELATIVE_PATH,
-                ),
-            )
-            if (api30) {
-                addAll(
-                    listOf(
-                        MediaStore.Audio.Media.ALBUM_ARTIST, MediaStore.Audio.Media.BITRATE,
-                        MediaStore.Audio.Media.CD_TRACK_NUMBER, MediaStore.Audio.Media.DISC_NUMBER,
-                    ),
-                )
-            }
-        }.toTypedArray()
+        val projection = audioProjection().toTypedArray()
         val rows = mutableListOf<MediaStoreRow>()
         try {
             resolver.query(
@@ -205,7 +192,12 @@ class LocalMusicSource(context: Context, private val scope: CoroutineScope) : Mu
             .map { (path, count) -> MusicFolder(path, count) }
             .sortedBy { it.path.lowercase() }
         val selection = _selection.value
-        return rows.filter { selection.includes(it.relativePath.orEmpty()) }.map(LocalTrackMapper::toTrack)
+        val includedTracks = rows.filter { selection.includes(it.relativePath.orEmpty()) }
+        trackFolder.clear()
+        includedTracks.forEach { row ->
+            trackFolder[row.id.toString()] = row.relativePath.orEmpty()
+        }
+        return includedTracks.map(LocalTrackMapper::toTrack)
     }
 
     private fun loadSelection(): FolderSelection {
@@ -347,6 +339,133 @@ class LocalMusicSource(context: Context, private val scope: CoroutineScope) : Mu
             retriever.release()
         }
     }.getOrNull()
+
+    /**
+     * All tracks whose file lives under [folderRelativePath] (e.g. "Music/Albums/").
+     * Returns an empty list if the folder has no scanned music.
+     */
+    fun tracksInFolder(folderRelativePath: String): List<Track> {
+        val normalized = if (folderRelativePath.isEmpty()) "" else folderRelativePath.trimEnd('/') + "/"
+        val ids = trackFolder.entries
+            .filter { (_, rel) -> rel.startsWith(normalized) || (normalized == "" && rel.isEmpty()) }
+            .map { (id, _) -> id }
+            .toSet()
+        return currentTracks().filter { it.source.providerKey in ids }
+    }
+
+    /** Returns the track whose audio file lives at [file], or null if not found in MediaStore. */
+    fun trackForFile(file: File): Track? {
+        if (!hasPermission()) return null
+        val api30 = Build.VERSION.SDK_INT >= 30
+        val projection = audioProjection()
+        val selection = "${MediaStore.MediaColumns.DATA} = ?"
+        val selectionArgs = arrayOf(file.absolutePath)
+        return resolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            projection.toTypedArray(),
+            selection,
+            selectionArgs,
+            null,
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                val row = MediaStoreRow(
+                    id = c.long(MediaStore.Audio.Media._ID) ?: return@use null,
+                    title = c.string(MediaStore.Audio.Media.TITLE),
+                    artist = c.string(MediaStore.Audio.Media.ARTIST),
+                    album = c.string(MediaStore.Audio.Media.ALBUM),
+                    albumId = c.long(MediaStore.Audio.Media.ALBUM_ID) ?: 0,
+                    artistId = c.long(MediaStore.Audio.Media.ARTIST_ID) ?: 0,
+                    albumArtist = if (api30) c.string(MediaStore.Audio.Media.ALBUM_ARTIST) else null,
+                    durationMs = c.long(MediaStore.Audio.Media.DURATION),
+                    trackColumn = c.int(MediaStore.Audio.Media.TRACK),
+                    cdTrackNumber = if (api30) c.string(MediaStore.Audio.Media.CD_TRACK_NUMBER) else null,
+                    discNumber = if (api30) c.string(MediaStore.Audio.Media.DISC_NUMBER) else null,
+                    year = c.int(MediaStore.Audio.Media.YEAR),
+                    mimeType = c.string(MediaStore.Audio.Media.MIME_TYPE),
+                    bitrate = if (api30) c.int(MediaStore.Audio.Media.BITRATE) else null,
+                    sizeBytes = c.long(MediaStore.Audio.Media.SIZE),
+                    relativePath = c.string(MediaStore.MediaColumns.RELATIVE_PATH),
+                )
+                LocalTrackMapper.toTrack(row)
+            } else null
+        }
+    }
+
+    /**
+     * Todos los tracks de una carpeta (ruta absoluta) con su archivo, en UNA sola consulta a
+     * MediaStore. La lista viene en el orden de MediaStore; quien llama ordena por nombre de
+     * archivo. Evita una consulta por canción al reproducir una carpeta desde el explorador.
+     */
+    fun tracksWithFiles(folderAbsolutePath: String): List<Pair<File, Track>> {
+        if (!hasPermission()) return emptyList()
+        val root = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
+        val rel = folderAbsolutePath.removePrefix("$root/").trim('/')
+        val relPath = if (rel.isEmpty()) "/" else "$rel/"
+        val projection = audioProjection() + MediaStore.MediaColumns.DATA
+        return try {
+            resolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                projection.toTypedArray(),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                arrayOf(relPath),
+                null,
+            )?.use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        val data = c.string(MediaStore.MediaColumns.DATA) ?: continue
+                        val id = c.long(MediaStore.Audio.Media._ID) ?: continue
+                        val row = MediaStoreRow(
+                            id = id,
+                            title = c.string(MediaStore.Audio.Media.TITLE),
+                            artist = c.string(MediaStore.Audio.Media.ARTIST),
+                            album = c.string(MediaStore.Audio.Media.ALBUM),
+                            albumId = c.long(MediaStore.Audio.Media.ALBUM_ID) ?: 0,
+                            artistId = c.long(MediaStore.Audio.Media.ARTIST_ID) ?: 0,
+                            albumArtist = if (Build.VERSION.SDK_INT >= 30) c.string(MediaStore.Audio.Media.ALBUM_ARTIST) else null,
+                            durationMs = c.long(MediaStore.Audio.Media.DURATION),
+                            trackColumn = c.int(MediaStore.Audio.Media.TRACK),
+                            cdTrackNumber = if (Build.VERSION.SDK_INT >= 30) c.string(MediaStore.Audio.Media.CD_TRACK_NUMBER) else null,
+                            discNumber = if (Build.VERSION.SDK_INT >= 30) c.string(MediaStore.Audio.Media.DISC_NUMBER) else null,
+                            year = c.int(MediaStore.Audio.Media.YEAR),
+                            mimeType = c.string(MediaStore.Audio.Media.MIME_TYPE),
+                            bitrate = if (Build.VERSION.SDK_INT >= 30) c.int(MediaStore.Audio.Media.BITRATE) else null,
+                            sizeBytes = c.long(MediaStore.Audio.Media.SIZE),
+                            relativePath = c.string(MediaStore.MediaColumns.RELATIVE_PATH),
+                        )
+                        add(File(data) to LocalTrackMapper.toTrack(row))
+                    }
+                }
+            } ?: emptyList()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Projection used to read MediaStore audio rows. */
+    private fun audioProjection(): List<String> {
+        val api30 = Build.VERSION.SDK_INT >= 30
+        return buildList {
+            addAll(
+                listOf(
+                    MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.ARTIST_ID,
+                    MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.TRACK, MediaStore.Audio.Media.YEAR,
+                    MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.SIZE,
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                ),
+            )
+            if (api30) {
+                addAll(
+                    listOf(
+                        MediaStore.Audio.Media.ALBUM_ARTIST, MediaStore.Audio.Media.BITRATE,
+                        MediaStore.Audio.Media.CD_TRACK_NUMBER, MediaStore.Audio.Media.DISC_NUMBER,
+                    ),
+                )
+            }
+        }
+    }
 
     private fun Cursor.index(column: String) = getColumnIndex(column).takeIf { it >= 0 }
     private fun Cursor.string(column: String) = index(column)?.let { if (isNull(it)) null else getString(it) }

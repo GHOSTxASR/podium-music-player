@@ -140,8 +140,16 @@ import app.podium.core.interaction.PodiumHaptics
 import app.podium.core.interaction.PodiumInput
 import app.podium.core.interaction.WheelButton
 import app.podium.core.model.AlbumId
+import app.podium.core.model.AlbumRef
+import app.podium.core.model.ArtistCredit
 import app.podium.core.model.ArtistId
+import app.podium.core.model.Availability
+import app.podium.core.model.MediaKind
+import app.podium.core.model.PlaybackRoute
+import app.podium.core.model.RecordingIdentifiers
 import app.podium.core.model.PlaylistId
+import app.podium.core.model.SourceId
+import app.podium.core.model.SourceRef
 import app.podium.core.model.Track
 import app.podium.core.model.TrackId
 import app.podium.feature.library.AddSongsScreen
@@ -150,6 +158,7 @@ import app.podium.feature.library.AlbumsScreen
 import app.podium.feature.library.ArtistScreen
 import app.podium.feature.library.ArtistsScreen
 import app.podium.feature.library.CoverFlowScreen
+import app.podium.feature.library.FileBrowserScreen
 import app.podium.feature.library.FavoritesScreen
 import app.podium.feature.library.HomeScreen
 import app.podium.feature.library.LibraryIndex
@@ -217,6 +226,7 @@ import app.podium.sources.api.ArtistSummary
 import app.podium.sources.api.CapabilityAction
 import app.podium.sources.api.MusicEnvironment
 import app.podium.sources.api.RemoteContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
@@ -225,6 +235,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Places on the paper (D-29): the hierarchy inside the screen. Album and Artist carry their ids,
@@ -250,6 +261,9 @@ sealed interface Dest {
     /** Now Playing ▸ Lyrics: the whole display is the lyric (no header, no mini player). */
     data object Lyrics : Dest
     data object Settings : Dest
+
+    /** The file browser (D-32): browses folders on the phone's own storage. */
+    data class FileBrowser(val path: String) : Dest
 
     /** Settings ▸ Appearance (D-41) and its two halves. */
     data object Appearance : Dest
@@ -312,6 +326,7 @@ private fun Dest.encode(): String = when (this) {
     is Dest.EqualizerBand -> "EqualizerBand:$band"
     is Dest.CustomSource -> "CustomSource:$id"
     is Dest.CustomSourceOption -> "CustomSourceOption:$id\u0000$key"
+    is Dest.FileBrowser -> "FileBrowser:${path}"
     is Dest.Playlist -> "Playlist:$id\u0000$name"
     is Dest.AddSongs -> "AddSongs:$playlistId"
     is Dest.NamePlaylist -> "NamePlaylist:${playlistId.orEmpty()}\u0000$currentName"
@@ -329,6 +344,7 @@ private fun decodeDest(text: String): Dest? = when {
     text.startsWith("CustomSource:") -> Dest.CustomSource(text.removePrefix("CustomSource:"))
     text.startsWith("CustomSourceOption:") -> text.removePrefix("CustomSourceOption:").split('\u0000').takeIf { it.size == 2 }
         ?.let { (id, key) -> Dest.CustomSourceOption(id, key) }
+    text.startsWith("FileBrowser:") -> Dest.FileBrowser(text.removePrefix("FileBrowser:"))
     text.startsWith("Playlist:") -> text.removePrefix("Playlist:").split('\u0000', limit = 2).takeIf { it.size == 2 }
         ?.let { (id, name) -> Dest.Playlist(id, name) }
     text.startsWith("AddSongs:") -> Dest.AddSongs(text.removePrefix("AddSongs:"))
@@ -360,6 +376,7 @@ private fun titleOf(dest: Dest, graph: AppGraph): String = when (dest) {
     Dest.UpNext -> "Up Next"
     Dest.Lyrics -> "Lyrics"
     Dest.Settings -> "Settings"
+    is Dest.FileBrowser -> dest.path.trimEnd('/').substringAfterLast('/').ifEmpty { "Files" }
     is Dest.MusicFolders -> if (dest.path.isEmpty()) "Music folders" else dest.path.trimEnd('/').substringAfterLast('/')
     is Dest.Online -> dest.place.title
     Dest.Appearance -> "Appearance"
@@ -1029,6 +1046,7 @@ private fun Dest.atmosphereLevel(): Float = when (this) {
     Dest.Lyrics -> 0f
     Dest.UpNext -> 0.6f
     Dest.Home, Dest.Music, Dest.CoverFlow -> 0.55f
+    is Dest.FileBrowser -> 0.4f
     Dest.Albums, Dest.Artists, Dest.Songs, Dest.Favorites, Dest.Playlists, is Dest.Playlist, is Dest.AddSongs,
     is Dest.Album, is Dest.Artist, is Dest.Online -> 0.4f
     else -> 0.22f
@@ -1040,6 +1058,7 @@ private val MiniPlayerScreens = setOf(Dest.Home, Dest.Music, Dest.Albums, Dest.A
 private const val ImmersiveDefocus = 2f
 
 private fun Dest.showsMiniPlayer() = this in MiniPlayerScreens || this is Dest.Album || this is Dest.Artist || this is Dest.Playlist || this is Dest.AddSongs ||
+    this is Dest.FileBrowser ||
     (this is Dest.Online && place !is OnlinePlace.Search && place !is OnlinePlace.NamePlaylist)
 
 @Composable
@@ -1079,6 +1098,7 @@ private fun ScreenContent(
                 },
                 onNowPlaying = navigator::showNowPlaying,
                 onSettings = { navigator.push(Dest.Settings) },
+                onFiles = { navigator.push(Dest.FileBrowser("/storage/emulated/0")) },
                 onOnline = if (onlineStatus != null) ({ navigator.push(Dest.Online(OnlinePlace.Menu)) }) else null,
                 onlineArtwork = onlineRecent.mapNotNull { it.artwork?.uri }.distinct().take(10),
                 onSourceAction = onSourceAction,
@@ -1198,7 +1218,12 @@ private fun ScreenContent(
             onOnlineService = { navigator.push(Dest.OnlineSources) },
             onEqualizer = { navigator.push(Dest.Equalizer) },
             sleepTimer = graph.sleepTimer,
-            onSleepTimer = { overlay.show(sleepTimerMenu(graph.sleepTimer)) },
+            onSleepTimer = { overlay.show(sleepTimerMenu(graph.sleepTimer,
+                "Temporizador de suspensión",
+                "Apagar",
+                "Al final de la canción",
+                "Al final del álbum"
+            )) },
             customSources = graph.customSources,
             onCustomSources = { navigator.push(Dest.CustomSources) },
             softwareUpdate = remember(graph) { app.podium.update.SoftwareUpdate(graph.updates, checksByItself = !BuildConfig.DEBUG) },
@@ -1270,6 +1295,33 @@ private fun ScreenContent(
         Dest.Finish -> FinishScreen(settings, onCustomColor = { navigator.push(Dest.CustomColor) })
         Dest.CustomColor -> CustomColorScreen(settings)
         Dest.DisplayColor -> CustomColorScreen(settings, ColorTarget.DisplayBackground)
+        is Dest.FileBrowser -> {
+            // Qué carpetas tienen música, ya lo sabe MediaStore (el escaneo de la fuente local):
+            // el explorador filtra con estas rutas sin leer el disco (D-32).
+            val foldersRaw by graph.musicFolders.folders.collectAsStateWithLifecycle()
+            val musicFolderPaths = remember(foldersRaw) { foldersRaw.orEmpty().map { it.path }.toSet() }
+            FileBrowserScreen(
+                path = screen.path,
+                musicFolderPaths = musicFolderPaths,
+                onNavigate = { navigator.push(Dest.FileBrowser(it)) },
+                onPlayFolder = { folderAbsolutePath, selectedFileAbsolutePath ->
+                    graph.appScope.launch {
+                        // Una sola consulta para toda la carpeta, fuera del hilo principal.
+                        val pairs = withContext(Dispatchers.IO) {
+                            graph.localSource.tracksWithFiles(folderAbsolutePath)
+                                .sortedBy { it.first.name.lowercase() }
+                        }
+                        val startIndex = pairs.indexOfFirst { it.first.absolutePath == selectedFileAbsolutePath }.coerceAtLeast(0)
+                        val tracks = pairs.map { it.second }
+                        if (tracks.isNotEmpty()) {
+                            graph.catalog.remember(tracks)
+                            controller.playContext(tracks.map { it.id }, startIndex, "Files")
+                            navigator.showNowPlaying()
+                        }
+                    }
+                },
+            )
+        }
         is Dest.Level -> LevelScreen(settings, screen.level)
     }
 }

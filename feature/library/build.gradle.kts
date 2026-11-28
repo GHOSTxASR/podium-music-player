@@ -10,9 +10,11 @@ android {
 dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:interaction"))
+    implementation(project(":core:model"))
     implementation(project(":player:api"))
     implementation(project(":sources:api"))
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.compose.foundation)
 }
 
 dependencies {

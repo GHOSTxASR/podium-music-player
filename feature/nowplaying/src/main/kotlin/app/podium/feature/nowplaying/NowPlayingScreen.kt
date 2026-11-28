@@ -254,34 +254,41 @@ fun NowPlayingScreen(
     val controls = snapshot.controls
     val showMore: () -> Unit = {
         if (item != null) {
-            val goTo = goToActions(playingTrack, onOpenAlbum, onOpenArtist)
-            // The lookup also carries Add to playlist for an online song: ask again if it is not in yet.
+            val goTo = buildList<MenuAction> {
+                if (playingTrack?.album?.id != null) add(MenuAction("Ir al álbum") { onOpenAlbum(playingTrack) })
+                playingTrack?.artists?.filter { it.id != null }?.distinctBy { it.id }?.forEach { a ->
+                    add(MenuAction("Ir a ${a.name}") { onOpenArtist(a) })
+                }
+            }
             if (goTo.isEmpty() || playingTrack == null) lookAgain++
             overlay.show(
                 MenuSpec(
                     item.title,
                     buildList {
-                        add(MenuAction("Lyrics", onSelect = onLyrics))
-                        add(MenuAction("Up Next", onSelect = onUpNext))
-                        add(MenuAction(if (isFavorite) "Remove from favorites" else "Add to favorites") { favorites.toggle(item.trackId) })
-                        // Add to playlist (D-106, D-109): the library's playlists for a song of the
-                        // library, ONLINE's own for an online song. Never while another device plays.
+                        add(MenuAction("Letras", onSelect = onLyrics))
+                        add(MenuAction("Siguiente", onSelect = onUpNext))
+                        add(MenuAction(if (isFavorite) "Eliminar de favoritos" else "Añadir a favoritos") { favorites.toggle(item.trackId) })
                         if (remoteOwner == null) {
                             val online = environmentOf(item.trackId) != null
                             val song = playingTrack
                             if (!online && onAddToPlaylist != null) {
-                                add(MenuAction("Add to playlist") { onAddToPlaylist(item.trackId) })
+                                add(MenuAction("Añadir a lista de reproducción") { onAddToPlaylist(item.trackId) })
                             } else if (online && onAddOnlineToPlaylist != null && song != null) {
-                                add(MenuAction("Add to playlist") { onAddOnlineToPlaylist(song) })
+                                add(MenuAction("Añadir a lista de reproducción") { onAddOnlineToPlaylist(song) })
                             }
                         }
                         goTo.forEach(::add)
-                        if (sleepTimer != null) add(MenuAction("Sleep timer") { overlay.show(sleepTimerMenu(sleepTimer)) })
+                        if (sleepTimer != null) add(MenuAction("Temporizador de suspensión") { overlay.show(sleepTimerMenu(sleepTimer,
+                            "Temporizador de suspensión",
+                            "Apagar",
+                            "Al final de la canción",
+                            "Al final del álbum"
+                        )) })
                         if (remoteOwner != null) {
-                            add(MenuAction("Open ${remoteOwner.displayName}") { controller.openRemoteApp() })
-                            if (snapshot.canResumeLocal) add(MenuAction("Back to my music") { controller.resumeLocal() })
+                            add(MenuAction("Abrir ${remoteOwner.displayName}") { controller.openRemoteApp() })
+                            if (snapshot.canResumeLocal) add(MenuAction("Volver a mi música") { controller.resumeLocal() })
                         } else {
-                            add(MenuAction("Clear Up Next", enabled = queue.upNext.isNotEmpty()) { controller.clearUpcoming() })
+                            add(MenuAction("Borrar Siguiente", enabled = queue.upNext.isNotEmpty()) { controller.clearUpcoming() })
                         }
                     },
                 ),
@@ -448,7 +455,7 @@ fun NowPlayingScreen(
 
     if (item == null) {
         Box(Modifier.fillMaxSize().padding(top = insets.top, bottom = insets.bottom), contentAlignment = Alignment.Center) {
-            MessageState(PodiumSymbol.Note, "Nothing playing", "Choose a song from Music to start.")
+            MessageState(PodiumSymbol.Note, "No se está reproduciendo nada", "Elige una canción desde Música para comenzar.")
         }
         return
     }
@@ -792,12 +799,12 @@ private fun statusNote(p: NowPlayingParts, includeEnvironment: Boolean): Pair<St
     val note = when {
         remote != null && owner != null -> remoteNote(remote, owner)
         // While the player deals with a problem it says what it's doing, not only what went wrong.
-        recovery == Recovery.REFRESHING_STREAM -> "The stream dropped. Getting it again…"
+        recovery == Recovery.REFRESHING_STREAM -> "La transmisión se interrumpió. Consiguiéndola de nuevo…"
         status is PlaybackStatus.Error && recovery == Recovery.SKIPPING -> skippingCopy(status.error)
         status is PlaybackStatus.Error -> errorCopy(status.error)
-        p.mode == WheelMode.Scrub -> "Scrubbing. Turn faster to cover more."
+        p.mode == WheelMode.Scrub -> "Buscando. Gira más rápido para cubrir más."
         // Which source serves the song is Podium's business, not the listener's (D-36).
-        p.snapshot.quality.codecMismatch -> p.snapshot.quality.sourceClaimed?.let(QualityLabel::format)?.let { "Source reported $it" }
+        p.snapshot.quality.codecMismatch -> p.snapshot.quality.sourceClaimed?.let(QualityLabel::format)?.let { "La fuente reportó $it" }
         includeEnvironment -> p.environment
         else -> null
     }
@@ -818,14 +825,14 @@ internal fun LoadingBar() {
         shown = true
     }
     Row(
-        Modifier.fillMaxWidth().semantics { contentDescription = "Loading the song" },
+        Modifier.fillMaxWidth().semantics { contentDescription = "Cargando la canción" },
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (shown) {
             Pinwheel(size = 14.dp, color = colors.labelSecondary)
             Spacer(Modifier.width(Spacing.s))
-            PodiumText("Loading", PodiumTheme.type.caption, colors.labelSecondary)
+            PodiumText("Cargando", PodiumTheme.type.caption, colors.labelSecondary)
         }
     }
 }
@@ -863,21 +870,21 @@ private fun StatusSlot(p: NowPlayingParts) {
 
 /** Glyph, label and on/off state for an action. */
 internal fun actionLook(p: NowPlayingParts, action: Action): Triple<PodiumSymbol, String, Boolean?> = when (action) {
-    Action.Shuffle -> Triple(if (p.snapshot.shuffleEnabled) PodiumSymbol.ShuffleOn else PodiumSymbol.Shuffle, "Shuffle", p.snapshot.shuffleEnabled)
+    Action.Shuffle -> Triple(if (p.snapshot.shuffleEnabled) PodiumSymbol.ShuffleOn else PodiumSymbol.Shuffle, "Aleatorio", p.snapshot.shuffleEnabled)
     Action.Repeat -> Triple(
         if (p.snapshot.repeatMode == RepeatMode.ONE) PodiumSymbol.RepeatOne else PodiumSymbol.Repeat,
         when (p.snapshot.repeatMode) {
-            RepeatMode.OFF -> "Repeat"
-            RepeatMode.ALL -> "Repeat all"
-            RepeatMode.ONE -> "Repeat one"
+            RepeatMode.OFF -> "Repetir"
+            RepeatMode.ALL -> "Repetir todo"
+            RepeatMode.ONE -> "Repetir uno"
         },
         p.snapshot.repeatMode != RepeatMode.OFF,
     )
-    Action.Favorite -> Triple(PodiumSymbol.Favorite, "Favorite", p.isFavorite)
-    Action.Lyrics -> Triple(PodiumSymbol.Lyrics, "Lyrics", null)
-    Action.Vinyl -> Triple(PodiumSymbol.Album, "Vinyl", null)
-    Action.Queue -> Triple(PodiumSymbol.Queue, "Up Next", null)
-    Action.More -> Triple(PodiumSymbol.More, "More", null)
+    Action.Favorite -> Triple(PodiumSymbol.Favorite, "Favorito", p.isFavorite)
+    Action.Lyrics -> Triple(PodiumSymbol.Lyrics, "Letras", null)
+    Action.Vinyl -> Triple(PodiumSymbol.Album, "Vinilo", null)
+    Action.Queue -> Triple(PodiumSymbol.Queue, "Siguiente", null)
+    Action.More -> Triple(PodiumSymbol.More, "Más", null)
 }
 
 /** A glyph button for the screen: generous touch target, press feedback, TalkBack state. */
@@ -927,18 +934,24 @@ private fun RepeatMode.next() = when (this) {
  * The sleep timer's choices (D-75, audio-architecture.md §9): a countdown, or the end of the song or
  * album. Set, the title says what's set and Turn off comes first.
  */
-fun sleepTimerMenu(timer: SleepTimer): MenuSpec {
+fun sleepTimerMenu(
+    timer: SleepTimer,
+    sleepTimerLabel: String,
+    turnOffLabel: String,
+    endOfSongLabel: String,
+    endOfAlbumLabel: String,
+): MenuSpec {
     val state = timer.state.value
-    val title = if (state == SleepTimerState.Off) "Sleep timer" else {
-        "Sleep timer, " + SleepTimerText.summary(state, timer.remainingMs()).replaceFirstChar { it.lowercase() }
+    val title = if (state == SleepTimerState.Off) sleepTimerLabel else {
+        "$sleepTimerLabel, ${SleepTimerText.summary(state, timer.remainingMs()).replaceFirstChar { it.lowercase() }}"
     }
     return MenuSpec(
         title,
         buildList {
-            if (state != SleepTimerState.Off) add(MenuAction("Turn off") { timer.cancel() })
+            if (state != SleepTimerState.Off) add(MenuAction(turnOffLabel) { timer.cancel() })
             SleepTimer.CHOICES.forEach { minutes -> add(MenuAction(SleepTimerText.choice(minutes)) { timer.start(minutes) }) }
-            add(MenuAction("End of song") { timer.stopAtEndOfSong() })
-            add(MenuAction("End of album") { timer.stopAtEndOfAlbum() })
+            add(MenuAction(endOfSongLabel) { timer.stopAtEndOfSong() })
+            add(MenuAction(endOfAlbumLabel) { timer.stopAtEndOfAlbum() })
         },
     )
 }
@@ -948,9 +961,9 @@ fun sleepTimerMenu(timer: SleepTimer): MenuSpec {
  * (D-74), or from a live station (D-90).
  */
 internal fun videoNote(kind: MediaKind): String? = when (kind) {
-    MediaKind.MUSIC_VIDEO -> "Audio from the music video"
-    MediaKind.VIDEO -> "Audio from a video"
-    MediaKind.LIVE -> "Live radio"
+    MediaKind.MUSIC_VIDEO -> "Audio del video musical"
+    MediaKind.VIDEO -> "Audio de un video"
+    MediaKind.LIVE -> "Radio en vivo"
     MediaKind.SONG, MediaKind.EPISODE -> null
 }
 
@@ -962,42 +975,43 @@ internal fun goToActions(
     track: Track?,
     onOpenAlbum: (Track) -> Unit,
     onOpenArtist: (ArtistCredit) -> Unit,
+    goToAlbumLabel: String,
+    goToArtistLabel: (String) -> String,
 ): List<MenuAction> {
     if (track == null) return emptyList()
     val artists = track.artists.filter { it.id != null }.distinctBy { it.id }
     return buildList {
-        if (track.album?.id != null) add(MenuAction("Go to album") { onOpenAlbum(track) })
-        artists.forEach { a -> add(MenuAction("Go to ${a.name}") { onOpenArtist(a) }) }
+        if (track.album?.id != null) add(MenuAction(goToAlbumLabel) { onOpenAlbum(track) })
+        artists.forEach { a -> add(MenuAction(goToArtistLabel(a.name)) { onOpenArtist(a) }) }
     }
 }
 
 internal fun remoteNote(remote: RemoteStatus, owner: String): String = when {
-    remote.starting -> "Starting in $owner"
-    remote.problem == RemoteProblem.NEEDS_ACCESS -> "Opened in $owner. Allow media controls in Settings to control it here."
-    remote.problem == RemoteProblem.NO_APP -> "Install $owner to play this song."
-    remote.problem == RemoteProblem.DID_NOT_START -> "$owner didn't start it. Hold Center, then Open $owner."
-    remote.problem == RemoteProblem.ENDED -> "$owner stopped. Choose a song to play again."
-    else -> "Playing in $owner"
+    remote.starting -> "Iniciando en $owner"
+    remote.problem == RemoteProblem.NEEDS_ACCESS -> "Abierto en $owner. Permite los controles multimedia en Ajustes para controlarlo desde aquí."
+    remote.problem == RemoteProblem.NO_APP -> "Instala $owner para reproducir esta canción."
+    remote.problem == RemoteProblem.DID_NOT_START -> "$owner no lo inició. Mantén presionado Centro, luego Abre $owner."
+    remote.problem == RemoteProblem.ENDED -> "$owner se detuvo. Elige una canción para reproducir de nuevo."
+    else -> "Reproduciendo en $owner"
 }
 
 /** Error copy (design-system.md §11): what happened, what's next; never raw exception text. */
 /** An error, and that the next song is on its way. */
 internal fun skippingCopy(error: PodiumError): String = when (error) {
-    is PodiumError.Network, PodiumError.Offline -> "Can't reach the music source. Skipping to the next song."
-    is PodiumError.RateLimited, is PodiumError.Server -> "The music source isn't answering right now. Skipping to the next song."
-    is PodiumError.NotFound -> "This song isn't available right now. Skipping to the next one."
-    else -> "This song can't play right now. Skipping to the next one."
+    is PodiumError.Network, PodiumError.Offline -> "No se puede alcanzar la fuente de música. Pasando a la siguiente canción."
+    is PodiumError.RateLimited, is PodiumError.Server -> "La fuente de música no responde ahora. Pasando a la siguiente canción."
+    is PodiumError.NotFound -> "Esta canción no está disponible ahora. Pasando a la siguiente."
+    else -> "Esta canción no se puede reproducir ahora. Pasando a la siguiente."
 }
 
 internal fun errorCopy(error: PodiumError): String = when (error) {
-    is PodiumError.NotPlayable -> "This song can't play right now. Choose another one."
-    is PodiumError.AuthExpired -> "Your sign-in expired. Sign in again from Settings."
-    is PodiumError.InvalidMedia, is PodiumError.UnsupportedFormat -> "This song can't be played. Skipping to the next one."
-    is PodiumError.NotFound -> "This song isn't available right now. Skipping to the next one."
-    is PodiumError.Network, PodiumError.Offline -> "Can't reach the music source. Check your connection."
-    is PodiumError.AuthRequired -> "Sign in to this source again to keep listening."
-    is PodiumError.PermissionRequired -> "Allow music access from Home to play this song."
-    is PodiumError.RateLimited -> "The music source is busy. Try again in a few minutes."
-    is PodiumError.Server -> "The music source isn't answering right now. Try again in a moment."
-    else -> "Something went wrong playing this song."
+    is PodiumError.NotPlayable -> "Esta canción no se puede reproducir ahora. Elige otra."
+    is PodiumError.AuthExpired -> "Tu sesión expiró. Vuelve a iniciar sesión desde Ajustes."
+    is PodiumError.InvalidMedia, is PodiumError.UnsupportedFormat -> "Esta canción no se puede reproducir. Pasando a la siguiente."
+    is PodiumError.NotFound -> "Esta canción no está disponible ahora. Pasando a la siguiente."
+    is PodiumError.Network, PodiumError.Offline -> "No se puede alcanzar la fuente de música. Revisa tu conexión."
+    is PodiumError.AuthRequired -> "Inicia sesión en esta fuente de nuevo para seguir escuchando."
+    is PodiumError.RateLimited -> "La fuente de música está ocupada. Inténtalo de nuevo en unos minutos."
+    is PodiumError.Server -> "La fuente de música no responde ahora. Inténtalo de nuevo en un momento."
+    else -> "Algo salió mal reproduciendo esta canción."
 }

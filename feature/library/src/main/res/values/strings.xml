@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home screen -->
+    <string name="home_files">Archivos</string>
+    <string name="home_music">Música</string>
+    <string name="home_online">En línea</string>
+    <string name="home_shuffle_songs">Reproducción aleatoria</string>
+    <string name="home_now_playing">Reproduciendo ahora</string>
+    <string name="home_settings">Ajustes</string>
+
+    <!-- Music screen -->
+    <string name="music_cover_flow">Cover Flow</string>
+    <string name="music_albums">Álbumes</string>
+    <string name="music_artists">Artistas</string>
+    <string name="music_songs">Canciones</string>
+    <string name="music_favorites">Favoritos</string>
+    <string name="music_playlists">Listas de reproducción</string>
+
+    <!-- Songs screen -->
+    <string name="songs_reading">Leyendo tu música</string>
+    <string name="songs_no_songs">Sin canciones aún</string>
+
+    <!-- No music message -->
+    <string name="nomusic_access_missing">Permite el acceso a la música desde Inicio, y la música de este teléfono aparecerá aquí.</string>
+    <string name="nomusic_no_music">No se encontró música en este teléfono. Agrega algunas canciones, o elige otras carpetas en Ajustes.</string>
+
+    <!-- Song menu -->
+    <string name="songmenu_play_next">Siguiente</string>
+    <string name="songmenu_add_to_up_next">Añadir a Siguiente</string>
+    <string name="songmenu_add_to_playlist">Añadir a lista de reproducción</string>
+    <string name="songmenu_add_album_to_playlist">Añadir álbum a lista de reproducción</string>
+
+    <!-- Albums screen -->
+    <string name="albums_no_albums">Sin álbumes aún</string>
+    <string name="albums_album_missing">Este álbum ya no está aquí</string>
+    <string name="albums_album_missing_detail">Es posible que sus canciones hayan sido eliminadas. Vuelve a Álbumes.</string>
+
+    <!-- Artists screen -->
+    <string name="artists_no_artists">Sin artistas aún</string>
+    <string name="artists_artist_missing">Este artista ya no está aquí</string>
+    <string name="artists_artist_missing_detail">Es posible que sus canciones hayan sido eliminadas. Vuelve a Artistas.</string>
+    <string name="artists_all_songs">Todas las canciones</string>
+
+    <!-- Artist screen -->
+    <string name="artist_no_artist">Este artista ya no está aquí</string>
+    <string name="artist_no_artist_detail">Es posible que sus canciones hayan sido eliminadas. Vuelve a Artistas.</string>
+
+    <!-- Favorites screen -->
+    <string name="favorites_no_favorites">Sin favoritos aún</string>
+    <string name="favorites_no_favorites_detail">En Reproduciendo ahora, elige el corazón o Más para añadir una canción.</string>
+    <string name="favorites_context_label">Favoritos</string>
+
+    <!-- Cover Flow screen -->
+    <string name="coverflow_no_albums">Sin álbumes aún</string>
+
+    <!-- Playlists screen -->
+    <string name="playlists_new_playlist">Nueva lista de reproducción</string>
+    <string name="playlists_no_songs_yet">Sin canciones aún</string>
+    <string name="playlists_make_one_hint">Crea una aquí, o mantén presionado Centro en cualquier canción y elige Añadir a lista de reproducción.</string>
+    <string name="playlists_loading">Leyendo tu música</string>
+
+    <!-- Playlist screen -->
+    <string name="playlist_delete_title">¿Eliminar “%1$s”?</string>
+    <string name="playlist_delete_playlist">Eliminar lista de reproducción</string>
+    <string name="playlist_keep_it">Mantenerla</string>
+    <string name="playlist_move">Mover</string>
+    <string name="playlist_remove_from_playlist">Eliminar de la lista de reproducción</string>
+    <string name="playlist_add_to_playlist">Añadir a lista de reproducción</string>
+    <string name="playlist_play">Reproducir</string>
+    <string name="playlist_shuffle">Aleatorio</string>
+    <string name="playlist_add_songs">Añadir canciones</string>
+    <string name="playlist_rename">Renombrar</string>
+    <string name="playlist_delete_playlist_row">Eliminar lista de reproducción</string>
+    <string name="playlist_no_songs_yet">Sin canciones aún</string>
+    <string name="playlist_turn_to_move">Gira para mover, presiona para colocar</string>
+    <string name="playlist_not_here">Esta lista de reproducción ya no está aquí</string>
+    <string name="playlist_not_here_detail">Es posible que haya sido eliminada. Vuelve a Listas de reproducción.</string>
+    <string name="playlist_added">Añadida</string>
+    <string name="playlist_create_playlist">Crear lista de reproducción</string>
+    <string name="playlist_save_name">Guardar nombre</string>
+    <string name="playlist_playlist_name">Nombre de lista de reproducción</string>
+    <string name="playlist_playlist_name_placeholder">Nombre de lista de reproducción</string>
+
+    <!-- Add songs screen -->
+    <string name="addsongs_no_songs_yet">Sin canciones aún</string>
+    <string name="addsongs_added">Añadido</string>
+
+    <!-- Name playlist screen -->
+    <string name="nameplaylist_field">Campo</string>
+    <string name="nameplaylist_done">Listo</string>
+
+    <!-- Count helpers -->
+    <string name="count_one_album">1 álbum</string>
+    <string name="count_many_albums">%1$d álbumes</string>
+    <string name="count_songs">%1$d canciones</string>
+
+    <!-- File browser -->
+    <string name="file_browser_title">Archivos</string>
+    <string name="file_browser_permission_needed">Se necesita permiso de almacenamiento para explorar tus archivos.</string>
+    <string name="file_browser_open_settings">Abrir ajustes de la app</string>
+    <string name="file_browser_empty">No hay carpetas aquí</string>
+
+    <!-- File browser sort -->
+    <string name="file_browser_sort">Ordenar por</string>
+    <string name="file_browser_sort_name">Nombre</string>
+    <string name="file_browser_sort_type">Tipo</string>
+    <string name="file_browser_sort_date">Fecha</string>
+    <string name="file_browser_sort_size">Tamaño</string>
+    <string name="file_browser_sort_order_asc">Ascendente</string>
+    <string name="file_browser_sort_order_desc">Descendente</string>
+</resources>

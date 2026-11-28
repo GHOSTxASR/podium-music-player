@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Now Playing screen -->
+    <string name="np_nothing_playing">No se está reproduciendo nada</string>
+    <string name="np_choose_song">Elige una canción desde Música para comenzar.</string>
+    <string name="np_loading">Cargando</string>
+    <string name="np_loading_song">Cargando la canción</string>
+    <string name="np_shuffle">Aleatorio</string>
+    <string name="np_repeat">Repetir</string>
+    <string name="np_repeat_all">Repetir todo</string>
+    <string name="np_repeat_one">Repetir uno</string>
+    <string name="np_favorite">Favorito</string>
+    <string name="np_lyrics">Letras</string>
+    <string name="np_vinyl">Vinilo</string>
+    <string name="np_up_next">Siguiente</string>
+    <string name="np_more">Más</string>
+    <string name="np_add_to_favorites">Añadir a favoritos</string>
+    <string name="np_remove_from_favorites">Eliminar de favoritos</string>
+    <string name="np_add_to_playlist">Añadir a lista de reproducción</string>
+    <string name="np_sleep_timer">Temporizador de suspensión</string>
+    <string name="np_open_remote_app">Abrir %1$s</string>
+    <string name="np_back_to_my_music">Volver a mi música</string>
+    <string name="np_clear_up_next">Borrar Siguiente</string>
+    <string name="np_turn_off">Apagar</string>
+    <string name="np_end_of_song">Al final de la canción</string>
+    <string name="np_end_of_album">Al final del álbum</string>
+    <string name="np_video_note_music_video">Audio del video musical</string>
+    <string name="np_video_note_video">Audio de un video</string>
+    <string name="np_video_note_live">Radio en vivo</string>
+    <string name="np_go_to_album">Ir al álbum</string>
+    <string name="np_go_to_artist">Ir a %1$s</string>
+    <string name="np_starting_in">Iniciando en %1$s</string>
+    <string name="np_opened_in">Abierto en %1$s. Permite los controles multimedia en Ajustes para controlarlo desde aquí.</string>
+    <string name="np_install_app">Instala %1$s para reproducir esta canción.</string>
+    <string name="np_did_not_start">%1$s no lo inició. Mantén presionado Centro, luego Abre %1$s.</string>
+    <string name="np_ended">%1$s se detuvo. Elige una canción para reproducir de nuevo.</string>
+    <string name="np_playing_in">Reproduciendo en %1$s</string>
+    <string name="np_cant_reach_source_skip">No se puede alcanzar la fuente de música. Pasando a la siguiente canción.</string>
+    <string name="np_source_not_answering_skip">La fuente de música no responde ahora. Pasando a la siguiente canción.</string>
+    <string name="np_song_not_available">Esta canción no está disponible ahora. Pasando a la siguiente.</string>
+    <string name="np_cant_play_skip">Esta canción no se puede reproducir ahora. Pasando a la siguiente.</string>
+    <string name="np_cant_play_choose">Esta canción no se puede reproducir ahora. Elige otra.</string>
+    <string name="np_signin_expired">Tu sesión expiró. Vuelve a iniciar sesión desde Ajustes.</string>
+    <string name="np_unsupported_format">Esta canción no se puede reproducir. Pasando a la siguiente.</string>
+    <string name="np_cant_reach_source">No se puede alcanzar la fuente de música. Revisa tu conexión.</string>
+    <string name="np_signin_required">Inicia sesión en esta fuente de nuevo para seguir escuchando.</string>
+    <string name="np_source_busy">La fuente de música está ocupada. Inténtalo de nuevo en unos minutos.</string>
+    <string name="np_server_not_answering">La fuente de música no responde ahora. Inténtalo de nuevo en un momento.</string>
+    <string name="np_something_went_wrong">Algo salió mal reproduciendo esta canción.</string>
+    <string name="np_stream_dropped">La transmisión se interrumpió. Consiguiéndola de nuevo…</string>
+    <string name="np_scrubbing">Buscando. Gira más rápido para cubrir más.</string>
+    <string name="np_source_reported">La fuente reportó %1$s</string>
+    <string name="np_wait_seconds">en %1$d s</string>
+    <string name="np_wait_minutes">en %1$d min</string>
+
+    <!-- Up Next screen -->
+    <string name="upnext_playing_next">Reproduciendo a continuación</string>
+    <string name="upnext_your_queue">Tu cola</string>
+    <string name="upnext_continuing_from">Continuando desde %1$s</string>
+    <string name="upnext_continuing">Continuando</string>
+    <string name="upnext_from">Desde %1$s</string>
+    <string name="upnext_radio">Radio</string>
+    <string name="upnext_autoplay">Reproducción automática</string>
+    <string name="upnext_back_to_my_music">Volver a mi música</string>
+    <string name="upnext_keeps_queue">se queda con lo que sigue.</string>
+    <string name="upnext_nothing_up_next">Nada en Siguiente</string>
+    <string name="upnext_now_playing">Reproduciendo ahora</string>
+    <string name="upnext_play_next">Siguiente</string>
+    <string name="upnext_move">Mover</string>
+    <string name="upnext_remove_from_up_next">Eliminar de Siguiente</string>
+    <string name="upnext_drag_to_move">Arrastra para mover</string>
+    <string name="upnext_reorder">Reordenar %1$s</string>
+    <string name="upnext_move_up">Mover arriba</string>
+    <string name="upnext_move_down">Mover abajo</string>
+
+    <!-- Lyrics screen -->
+    <string name="lyrics_find_online">¿Buscar letras en línea?</string>
+    <string name="lyrics_consent_prompt">Podium envía el título, artista, álbum y duración de la canción a %1$s. Presiona Centro para permitir. Menú para volver.</string>
+    <string name="lyrics_no_lyrics_found">No se encontraron letras</string>
+    <string name="lyrics_not_available">Las letras de esta canción no están disponibles.</string>
+    <string name="lyrics_unavailable_offline">Letras no disponibles sin conexión</string>
+    <string name="lyrics_connect_retry">Conéctate, luego presiona Centro para intentarlo de nuevo.</string>
+    <string name="lyrics_service_busy">El servicio de letras está ocupado</string>
+    <string name="lyrics_wait_prompt">Le pidió a Podium que esperara. Podium pregunta de nuevo por sí solo %1$s.</string>
+    <string name="lyrics_couldnt_load">No se pudieron cargar las letras</string>
+    <string name="lyrics_press_center_retry">Presiona Centro para intentarlo de nuevo.</string>
+    <string name="lyrics_instrumental_no_words">Instrumental. Esta canción no tiene palabras.</string>
+    <string name="lyrics_instrumental_title">Instrumental</string>
+    <string name="lyrics_instrumental_detail">Esta canción no tiene palabras.</string>
+    <string name="lyrics_from">Letras de %1$s</string>
+    <string name="lyrics_not_synced">No sincronizada: gira el Wheel para leer</string>
+    <string name="lyrics_timing_estimated">Tiempo estimado por Podium</string>
+    <string name="lyrics_words_paced">Palabras ajustadas a la línea</string>
+    <string name="lyrics_center_returns">Centro vuelve a la música</string>
+    <string name="lyrics_live_no_words">Una estación reproduce muchas canciones, así que no tiene letras aquí. Elige una canción para ver sus palabras.</string>
+    <string name="lyrics_finding">Buscando letras</string>
+</resources>

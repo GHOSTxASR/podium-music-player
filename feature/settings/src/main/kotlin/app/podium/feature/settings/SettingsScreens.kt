@@ -29,6 +29,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,7 +72,7 @@ import app.podium.core.interaction.WheelContext
 import app.podium.core.interaction.rememberFocusListState
 import app.podium.core.interaction.rememberPodiumHaptics
 
-private enum class SettingsRow { Appearance, PodiumSpace, FullScreen, TitleBarBattery, NowPlayingLayout, HideNowPlayingTray, Keyboard, MusicFolders, OnlineSources, CustomSources, Autoplay, Recommendations, AvoidRepeats, Crossfade, Equalizer, SleepTimer, OnlineLyrics, LyricsCredit, Haptics, Clicks, StartupSound, SoftwareUpdate }
+private enum class SettingsRow { Appearance, PodiumSpace, FullScreen, TitleBarBattery, NowPlayingLayout, HideNowPlayingTray, Keyboard, MusicFolders, OnlineSources, CustomSources, Autoplay, Recommendations, AvoidRepeats, Crossfade, Equalizer, SleepTimer, OnlineLyrics, LyricsCredit, Haptics, Clicks, StartupSound, SoftwareUpdate, Language }
 
 /** Settings ▸ Software update (D-99): the version, a check now, and whether Podium checks by itself. */
 interface SoftwareUpdateSettings {
@@ -124,8 +125,10 @@ fun SettingsScreen(
     val nostalgicNowPlaying by repository.nostalgicNowPlaying.collectAsStateWithLifecycle()
     val immersive by repository.immersive.collectAsStateWithLifecycle()
     val titleBarBattery by repository.titleBarBattery.collectAsStateWithLifecycle()
+    val language by repository.language.collectAsStateWithLifecycle()
     val folderList by folders.folders.collectAsStateWithLifecycle()
     val selection by folders.selection.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val service by onlineService.state.collectAsStateWithLifecycle()
     val effects by repository.effects.collectAsStateWithLifecycle()
     val customList by (customSources?.sources ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<CustomSourceState>()) }).collectAsStateWithLifecycle()
@@ -247,6 +250,16 @@ fun SettingsScreen(
                     ),
                 )
             }
+            SettingsRow.Language -> overlay.show(
+                app.podium.core.designsystem.component.MenuSpec(
+                    context.getString(R.string.settings_language),
+                    listOf(
+                        app.podium.core.designsystem.component.MenuAction(context.getString(R.string.language_automatic)) { repository.setLanguage(null) },
+                        app.podium.core.designsystem.component.MenuAction(context.getString(R.string.language_english)) { repository.setLanguage("en") },
+                        app.podium.core.designsystem.component.MenuAction(context.getString(R.string.language_spanish)) { repository.setLanguage("es") },
+                    ),
+                ),
+            )
         }
     }
     ListInputEffect(focus, onActivate = activate)
@@ -265,64 +278,75 @@ fun SettingsScreen(
         modifier = Modifier.fillMaxSize(),
     ) { row, _, focused ->
         when (row) {
-            SettingsRow.Appearance -> MenuRow("Appearance", focused, value = appearance.display.label)
-            SettingsRow.PodiumSpace -> MenuRow("Podium body", focused, value = "Stickers, help, turn off")
+            SettingsRow.Appearance -> MenuRow(context.getString(R.string.settings_appearance), focused, value = appearance.display.label)
+            SettingsRow.PodiumSpace -> MenuRow(context.getString(R.string.settings_podium_body), focused, value = "Stickers, help, turn off")
             // Typing: the Wheel becomes Podium's keyboard, or the phone's keyboard appears (D-45).
             // Full screen (D-85): the phone's bars hidden; the title bar shows the time and the battery.
-            SettingsRow.FullScreen -> MenuRow("Full screen", focused, value = if (immersive) "On" else "Off", showChevron = false)
+            SettingsRow.FullScreen -> MenuRow(context.getString(R.string.settings_full_screen), focused, value = if (immersive) context.getString(R.string.value_on) else context.getString(R.string.value_off), showChevron = false)
             SettingsRow.TitleBarBattery -> MenuRow(
-                "Battery in title bar",
+                context.getString(R.string.settings_battery_title_bar),
                 focused,
-                value = if (!immersive) "Full screen only" else if (titleBarBattery) "Shown" else "Hidden",
+                value = if (!immersive) "Full screen only" else if (titleBarBattery) context.getString(R.string.value_on) else context.getString(R.string.value_off),
                 enabled = immersive,
                 showChevron = false,
             )
             // Nostalgic (D-109): the original's own Now Playing, with no playback keys on the display.
             SettingsRow.NowPlayingLayout -> MenuRow(
-                "Now Playing",
+                context.getString(R.string.settings_now_playing),
                 focused,
-                value = if (nostalgicNowPlaying) "Nostalgic" else "New",
+                value = if (nostalgicNowPlaying) context.getString(R.string.value_nostalgic) else context.getString(R.string.value_new),
                 showChevron = false,
             )
             // The tray slides away on Now Playing when nothing has been touched (D-108); the Wheel's
             // next move only brings it back.
             SettingsRow.HideNowPlayingTray -> MenuRow(
-                "Now Playing's tray",
+                context.getString(R.string.settings_now_playing_tray),
                 focused,
-                value = if (hideNowPlayingTray) "Hides when idle" else "Always shown",
+                value = if (hideNowPlayingTray) context.getString(R.string.value_hides_when_idle) else context.getString(R.string.value_always_shown),
                 showChevron = false,
             )
-            SettingsRow.Keyboard -> MenuRow("Keyboard", focused, value = if (podiumKeyboard) "Podium" else "Phone", showChevron = false)
+            SettingsRow.Keyboard -> MenuRow(context.getString(R.string.settings_keyboard), focused, value = if (podiumKeyboard) context.getString(R.string.value_podium) else context.getString(R.string.value_phone), showChevron = false)
             SettingsRow.MusicFolders -> MenuRow(
-                "Music folders",
+                context.getString(R.string.settings_music_folders),
                 focused,
                 value = when {
                     folderList == null -> null
-                    selection == app.podium.sources.api.FolderSelection.Everything -> "All"
-                    else -> "${songsIncluded(folderList.orEmpty(), selection)} songs"
+                    selection == app.podium.sources.api.FolderSelection.Everything -> context.getString(R.string.value_all)
+                    else -> "${songsIncluded(folderList.orEmpty(), selection)} ${context.getString(R.string.music_folders_songs)}"
                 },
             )
-            SettingsRow.OnlineSources -> MenuRow(service?.name ?: "Online music", focused, value = onlineServiceSummary(service))
-            SettingsRow.CustomSources -> MenuRow("Custom sources", focused, value = customSourcesSummary(customList))
-            SettingsRow.Autoplay -> MenuRow("Autoplay", focused, value = if (autoplayOn) "On" else "Off", showChevron = false)
-            SettingsRow.Recommendations -> MenuRow("Online recommendations", focused, value = if (recommendationsOn) "On" else "Off", enabled = autoplayOn, showChevron = false)
-            SettingsRow.AvoidRepeats -> MenuRow("Avoid repeats", focused, value = if (avoidRepeatsOn) "On" else "Off", enabled = autoplayOn, showChevron = false)
+            SettingsRow.OnlineSources -> MenuRow(service?.name ?: context.getString(R.string.settings_online_sources), focused, value = onlineServiceSummary(service))
+            SettingsRow.CustomSources -> MenuRow(context.getString(R.string.settings_custom_sources), focused, value = customSourcesSummary(customList))
+            SettingsRow.Autoplay -> MenuRow(context.getString(R.string.settings_autoplay), focused, value = if (autoplayOn) context.getString(R.string.value_on) else context.getString(R.string.value_off), showChevron = false)
+            SettingsRow.Recommendations -> MenuRow("Online recommendations", focused, value = if (recommendationsOn) context.getString(R.string.value_on) else context.getString(R.string.value_off), enabled = autoplayOn, showChevron = false)
+            SettingsRow.AvoidRepeats -> MenuRow("Avoid repeats", focused, value = if (avoidRepeatsOn) context.getString(R.string.value_on) else context.getString(R.string.value_off), enabled = autoplayOn, showChevron = false)
             // Podium's own player (D-75 – D-77).
-            SettingsRow.Crossfade -> MenuRow("Crossfade", focused, value = if (effects.crossfadeSeconds == 0) "Off" else "${effects.crossfadeSeconds} s", showChevron = false)
-            SettingsRow.Equalizer -> MenuRow("Equaliser", focused, value = equalizerSummary(effects))
-            SettingsRow.SleepTimer -> MenuRow("Sleep timer", focused, value = sleepSummary, showChevron = false)
-            SettingsRow.OnlineLyrics -> MenuRow("Online lyrics", focused, value = if (onlineLyricsOn) "On" else "Off", showChevron = false)
+            SettingsRow.Crossfade -> MenuRow(context.getString(R.string.settings_crossfade), focused, value = if (effects.crossfadeSeconds == 0) context.getString(R.string.value_off) else "${effects.crossfadeSeconds} s", showChevron = false)
+            SettingsRow.Equalizer -> MenuRow(context.getString(R.string.settings_equalizer), focused, value = equalizerSummary(effects))
+            SettingsRow.SleepTimer -> MenuRow(context.getString(R.string.settings_sleep_timer), focused, value = sleepSummary, showChevron = false)
+            SettingsRow.OnlineLyrics -> MenuRow(context.getString(R.string.settings_online_lyrics), focused, value = if (onlineLyricsOn) context.getString(R.string.value_on) else context.getString(R.string.value_off), showChevron = false)
             // The lyrics service's credit (LYRICS_ARCHITECTURE.md §9): its community wrote the words.
             SettingsRow.LyricsCredit -> MenuRow("Lyrics from LRCLIB, written by its community", focused, enabled = false, showChevron = false)
             SettingsRow.Haptics -> MenuRow(
-                "Haptics",
+                context.getString(R.string.settings_haptics),
                 focused,
-                value = if (haptics.fullControl) hapticProfile.label else if (hapticProfile == HapticProfile.OFF) "Off" else "On",
+                value = if (haptics.fullControl) hapticProfile.label else if (hapticProfile == HapticProfile.OFF) context.getString(R.string.value_off) else context.getString(R.string.value_on),
                 showChevron = false,
             )
-            SettingsRow.Clicks -> MenuRow("Click sound", focused, value = if (clicksOn) "On" else "Off", showChevron = false)
-            SettingsRow.StartupSound -> MenuRow("Startup sound", focused, value = if (startupSound) "On" else "Off", showChevron = false)
-            SettingsRow.SoftwareUpdate -> MenuRow("Software update", focused, value = softwareUpdate?.version, showChevron = false)
+            SettingsRow.Clicks -> MenuRow(context.getString(R.string.settings_click_sound), focused, value = if (clicksOn) context.getString(R.string.value_on) else context.getString(R.string.value_off), showChevron = false)
+            SettingsRow.StartupSound -> MenuRow(context.getString(R.string.settings_startup_sound), focused, value = if (startupSound) context.getString(R.string.value_on) else context.getString(R.string.value_off), showChevron = false)
+            SettingsRow.SoftwareUpdate -> MenuRow(context.getString(R.string.settings_software_update), focused, value = softwareUpdate?.version, showChevron = false)
+            SettingsRow.Language -> MenuRow(
+                context.getString(R.string.settings_language),
+                focused,
+                value = when {
+                    language == null -> context.getString(R.string.language_automatic)
+                    language == "en" -> context.getString(R.string.language_english)
+                    language == "es" -> context.getString(R.string.language_spanish)
+                    else -> language
+                },
+                showChevron = false,
+            )
         }
     }
 }

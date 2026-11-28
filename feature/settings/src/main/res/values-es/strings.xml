@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings screen -->
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_appearance">Apariencia</string>
+    <string name="settings_podium_body">Cuerpo de Podium</string>
+    <string name="settings_full_screen">Pantalla completa</string>
+    <string name="settings_battery_title_bar">Batería en la barra de título</string>
+    <string name="settings_now_playing">Reproduciendo ahora</string>
+    <string name="settings_now_playing_tray">Bandeja de Reproduciendo ahora</string>
+    <string name="settings_keyboard">Teclado</string>
+    <string name="settings_music_folders">Carpetas de música</string>
+    <string name="settings_online_sources">Música en línea</string>
+    <string name="settings_custom_sources">Fuentes personalizadas</string>
+    <string name="settings_autoplay">Reproducción automática</string>
+    <string name="settings_online_recommendations">Recomendaciones en línea</string>
+    <string name="settings_avoid_repeats">Evitar repeticiones</string>
+    <string name="settings_crossfade">Crossfade</string>
+    <string name="settings_equalizer">Ecualizador</string>
+    <string name="settings_sleep_timer">Temporizador de suspensión</string>
+    <string name="settings_online_lyrics">Letras en línea</string>
+    <string name="settings_lyrics_credit">Letras de LRCLIB, escritas por su comunidad</string>
+    <string name="settings_haptics">Vibración</string>
+    <string name="settings_click_sound">Sonido de clic</string>
+    <string name="settings_startup_sound">Sonido de inicio</string>
+    <string name="settings_software_update">Actualización de software</string>
+    <string name="settings_language">Idioma</string>
+
+    <!-- Common values -->
+    <string name="value_on">Activado</string>
+    <string name="value_off">Desactivado</string>
+    <string name="value_nostalgic">Nostálgico</string>
+    <string name="value_new">Nuevo</string>
+    <string name="value_hides_when_idle">Ocultar cuando está inactivo</string>
+    <string name="value_always_shown">Siempre mostrado</string>
+    <string name="value_podium">Podium</string>
+    <string name="value_phone">Teléfono</string>
+    <string name="value_all">Todo</string>
+    <string name="value_blackened_steel">Acero negro</string>
+    <string name="value_matte_black">Negro mate</string>
+
+    <!-- Appearance -->
+    <string name="appearance_device_body">Cuerpo del dispositivo</string>
+    <string name="appearance_virtual_display">Pantalla virtual</string>
+    <string name="appearance_finish">Acabado</string>
+    <string name="appearance_custom_color">Color personalizado</string>
+    <string name="appearance_grain">Granulación</string>
+    <string name="appearance_glitter">Brillo</string>
+    <string name="appearance_theme">Tema</string>
+    <string name="appearance_font">Fuente</string>
+    <string name="appearance_lyrics_font">Fuente de letras</string>
+    <string name="appearance_lyrics_theme">Tema de letras</string>
+    <string name="appearance_background">Fondo</string>
+    <string name="appearance_background_color">Color de fondo</string>
+    <string name="appearance_background_opacity">Opacidad de fondo</string>
+    <string name="appearance_contrast">Contraste</string>
+    <string name="appearance_none">Ninguno</string>
+    <string name="appearance_solid">Sólido</string>
+    <string name="appearance_picture">Imagen</string>
+    <string name="appearance_choose_picture">Elegir una imagen</string>
+    <string name="appearance_choose_another_picture">Elegir otra imagen</string>
+
+    <!-- Music folders -->
+    <string name="music_folders_songs">canciones</string>
+
+    <!-- Language values -->
+    <string name="language_automatic">Automático (idioma del dispositivo)</string>
+    <string name="language_english">Inglés</string>
+    <string name="language_spanish">Español</string>
+</resources>

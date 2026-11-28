@@ -12,6 +12,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.podium.core.designsystem.component.DetailHeader
@@ -75,7 +77,7 @@ fun PlaylistsScreen(repository: PlaylistRepository, onOpen: (LibraryPlaylist) ->
     }
     ListInputEffect(focus, onActivate = activate)
     if (playlists == null) {
-        LoadingScreen()
+        LoadingScreen(stringResource(R.string.songs_reading))
         return
     }
     FocusList(
@@ -89,14 +91,14 @@ fun PlaylistsScreen(repository: PlaylistRepository, onOpen: (LibraryPlaylist) ->
         modifier = Modifier.fillMaxSize(),
     ) { row, _, focused ->
         when (row) {
-            PlaylistsRow.New -> MenuRow("New playlist", focused, leading = PodiumSymbol.Queue)
+            PlaylistsRow.New -> MenuRow(stringResource(R.string.playlists_new_playlist), focused, leading = PodiumSymbol.Queue)
             is PlaylistsRow.One -> TrackRow(
                 row.playlist.name,
                 if (row.playlist.trackCount == 0) "No songs yet" else songCount(row.playlist.trackCount),
                 focused,
                 row.playlist.covers.firstOrNull(),
             )
-            PlaylistsRow.Hint -> SectionHeader("Make one here, or hold Center on any song and choose Add to playlist.")
+            PlaylistsRow.Hint -> SectionHeader(stringResource(R.string.playlists_make_one_hint))
         }
     }
 }
@@ -149,6 +151,10 @@ fun PlaylistScreen(
     val overlay = LocalOverlayHost.current
     val picker = LocalPlaylistPicker.current
     val haptics = rememberPodiumHaptics()
+    val context = LocalContext.current
+    val deleteTitle = context.getString(R.string.playlist_delete_title, title)
+    val deletePlaylistLabel = context.getString(R.string.playlist_delete_playlist)
+    val keepItLabel = context.getString(R.string.playlist_keep_it)
 
     // Wheel move mode, as in Up Next: the song lifts, turning carries it, Center sets it down.
     var moving by remember { mutableStateOf<Long?>(null) }
@@ -186,13 +192,13 @@ fun PlaylistScreen(
             PlaylistRow.Rename -> onRename(title)
             PlaylistRow.Delete -> overlay.show(
                 MenuSpec(
-                    "Delete “$title”?",
+                    deleteTitle,
                     listOf(
-                        MenuAction("Delete playlist") {
+                        MenuAction(deletePlaylistLabel) {
                             repository.delete(playlistId)
                             onDeleted()
                         },
-                        MenuAction("Keep it") {},
+                        MenuAction(keepItLabel) {},
                     ),
                 ),
             )
@@ -270,7 +276,7 @@ fun PlaylistScreen(
         return
     }
     if (detail == null) {
-        EmptyState(PodiumSymbol.Queue, "This playlist isn't here anymore", "It may have been deleted. Go back to Playlists.")
+        EmptyState(PodiumSymbol.Queue, stringResource(R.string.playlist_not_here), stringResource(R.string.playlist_not_here_detail))
         return
     }
     FocusList(
@@ -293,21 +299,21 @@ fun PlaylistScreen(
             PlaylistRow.Header -> DetailHeader(
                 covers.firstOrNull(),
                 title,
-                if (entries.isEmpty()) "No songs yet" else songCount(entries.size),
+                if (entries.isEmpty()) stringResource(R.string.playlists_no_songs_yet) else songCount(entries.size),
                 listOfNotNull(playlistLength(tracks)),
             )
-            PlaylistRow.Play -> MenuRow("Play", focused, leading = PodiumSymbol.Play, showChevron = false)
-            PlaylistRow.Shuffle -> MenuRow("Shuffle", focused, leading = PodiumSymbol.Shuffle, showChevron = false)
-            PlaylistRow.AddSongs -> MenuRow("Add songs", focused)
-            PlaylistRow.Rename -> MenuRow("Rename", focused)
-            PlaylistRow.Delete -> MenuRow("Delete playlist", focused, showChevron = false)
+            PlaylistRow.Play -> MenuRow(stringResource(R.string.playlist_play), focused, leading = PodiumSymbol.Play, showChevron = false)
+            PlaylistRow.Shuffle -> MenuRow(stringResource(R.string.playlist_shuffle), focused, leading = PodiumSymbol.Shuffle, showChevron = false)
+            PlaylistRow.AddSongs -> MenuRow(stringResource(R.string.playlist_add_songs), focused)
+            PlaylistRow.Rename -> MenuRow(stringResource(R.string.playlist_rename), focused)
+            PlaylistRow.Delete -> MenuRow(stringResource(R.string.playlist_delete_playlist_row), focused, showChevron = false)
             is PlaylistRow.Song -> TrackRow(
                 title = row.entry.track.title,
                 subtitle = row.entry.track.artistDisplay,
                 focused = focused,
                 artworkUri = row.entry.track.artwork?.uri,
                 trailing = formatDuration(row.entry.track.durationMs),
-                note = if (row.entry.entryId == moving) "Turn to move, press to place" else null,
+                note = if (row.entry.entryId == moving) stringResource(R.string.playlist_turn_to_move) else null,
             )
         }
     }
@@ -348,8 +354,8 @@ fun AddSongsScreen(library: LibraryRepository, repository: PlaylistRepository, p
     }
     ListInputEffect(focus, onActivate = toggle)
     when {
-        loading -> LoadingScreen("Reading your music")
-        tracks.isEmpty() -> EmptyState(PodiumSymbol.Note, "No songs yet", noMusic(library))
+        loading -> LoadingScreen(stringResource(R.string.songs_reading))
+        tracks.isEmpty() -> EmptyState(PodiumSymbol.Note, stringResource(R.string.addsongs_no_songs_yet), noMusic(LocalContext.current, library))
         else -> FocusList(
             items = tracks,
             state = focus,
@@ -365,7 +371,7 @@ fun AddSongsScreen(library: LibraryRepository, repository: PlaylistRepository, p
                 focused = focused,
                 artworkUri = track.artwork?.uri,
                 trailing = formatDuration(track.durationMs),
-                note = if (track.id in inPlaylist) "Added" else null,
+                note = if (track.id in inPlaylist) stringResource(R.string.addsongs_added) else null,
             )
         }
     }
@@ -432,9 +438,9 @@ fun NamePlaylistScreen(
         modifier = Modifier.fillMaxSize(),
     ) { row, _, focused ->
         if (row == "field") {
-            PaperTextField(name, { name = it }, fieldFocus, save, placeholder = "Playlist name", description = "Playlist name")
+            PaperTextField(name, { name = it }, fieldFocus, save, placeholder = stringResource(R.string.playlist_playlist_name_placeholder), description = stringResource(R.string.playlist_playlist_name))
         } else {
-            MenuRow(if (playlistId == null) "Create playlist" else "Save name", focused, enabled = name.isNotBlank(), showChevron = false)
+            MenuRow(if (playlistId == null) stringResource(R.string.playlist_create_playlist) else stringResource(R.string.playlist_save_name), focused, enabled = name.isNotBlank(), showChevron = false)
         }
     }
 }

@@ -8,6 +8,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.podium.core.designsystem.component.FocusList
 import app.podium.core.designsystem.component.ListInputEffect
@@ -65,6 +68,8 @@ fun HomeScreen(
     onShuffleSongs: () -> Unit,
     onNowPlaying: () -> Unit,
     onSettings: () -> Unit,
+    /** Files: browse the phone's own storage. */
+    onFiles: () -> Unit,
     /** ONLINE (D-34), when an online source is connected; [onlineArtwork] previews it. */
     onOnline: (() -> Unit)? = null,
     onlineArtwork: List<String> = emptyList(),
@@ -78,11 +83,12 @@ fun HomeScreen(
     val shuffled = remember(art) { art.shuffled() }
     val entries = buildList {
         actions.forEach { add(MenuEntry(it.note, MenuPreview.None, { onSourceAction(it.action) }, leading = PodiumSymbol.Lock, chevron = false)) }
-        add(MenuEntry("Music", MenuPreview.Artwork(art), onMusic))
-        if (onOnline != null) add(MenuEntry("Online", if (onlineArtwork.isEmpty()) MenuPreview.None else MenuPreview.Carousel(onlineArtwork), onOnline))
-        add(MenuEntry("Shuffle songs", MenuPreview.Carousel(shuffled), onShuffleSongs, chevron = false))
-        if (nowPlayingActive) add(MenuEntry("Now Playing", MenuPreview.Artwork(listOfNotNull(nowPlayingArtwork)), onNowPlaying))
-        add(MenuEntry("Settings", MenuPreview.Instrument, onSettings))
+        add(MenuEntry(stringResource(R.string.home_files), MenuPreview.None, onFiles))
+        add(MenuEntry(stringResource(R.string.home_music), MenuPreview.Artwork(art), onMusic))
+        if (onOnline != null) add(MenuEntry(stringResource(R.string.home_online), if (onlineArtwork.isEmpty()) MenuPreview.None else MenuPreview.Carousel(onlineArtwork), onOnline))
+        add(MenuEntry(stringResource(R.string.home_shuffle_songs), MenuPreview.Carousel(shuffled), onShuffleSongs, chevron = false))
+        if (nowPlayingActive) add(MenuEntry(stringResource(R.string.home_now_playing), MenuPreview.Artwork(listOfNotNull(nowPlayingArtwork)), onNowPlaying))
+        add(MenuEntry(stringResource(R.string.home_settings), MenuPreview.Instrument, onSettings))
     }
     PaperMenu(entries, "home")
 }
@@ -116,12 +122,12 @@ fun MusicScreen(
     val playlistArt = remember(playlistList) { playlistList.orEmpty().flatMap { it.covers.take(2) }.distinct().take(8) }
     val entries = buildList {
         actions.forEach { add(MenuEntry(it.note, MenuPreview.None, { onSourceAction(it.action) }, leading = PodiumSymbol.Lock, chevron = false)) }
-        add(MenuEntry("Cover Flow", MenuPreview.Carousel(albumArt), onCoverFlow))
-        add(MenuEntry("Albums", MenuPreview.Artwork(albumArt), onAlbums))
-        add(MenuEntry("Artists", if (artistArt.isEmpty()) MenuPreview.None else MenuPreview.Artwork(artistArt, round = true), onArtists))
-        add(MenuEntry("Songs", MenuPreview.Artwork(songArt), onSongs))
-        add(MenuEntry("Favorites", if (favoriteArt.isEmpty()) MenuPreview.None else MenuPreview.Artwork(favoriteArt), onFavorites))
-        if (playlists != null) add(MenuEntry("Playlists", if (playlistArt.isEmpty()) MenuPreview.None else MenuPreview.Artwork(playlistArt), onPlaylists))
+        add(MenuEntry(stringResource(R.string.music_cover_flow), MenuPreview.Carousel(albumArt), onCoverFlow))
+        add(MenuEntry(stringResource(R.string.music_albums), MenuPreview.Artwork(albumArt), onAlbums))
+        add(MenuEntry(stringResource(R.string.music_artists), if (artistArt.isEmpty()) MenuPreview.None else MenuPreview.Artwork(artistArt, round = true), onArtists))
+        add(MenuEntry(stringResource(R.string.music_songs), MenuPreview.Artwork(songArt), onSongs))
+        add(MenuEntry(stringResource(R.string.music_favorites), if (favoriteArt.isEmpty()) MenuPreview.None else MenuPreview.Artwork(favoriteArt), onFavorites))
+        if (playlists != null) add(MenuEntry(stringResource(R.string.music_playlists), if (playlistArt.isEmpty()) MenuPreview.None else MenuPreview.Artwork(playlistArt), onPlaylists))
     }
     PaperMenu(entries, "music")
 }
@@ -147,9 +153,9 @@ fun SongsScreen(
     ListInputEffect(focus, onActivate = { onPlay(tracks, it) }, onLongPress = showMenu)
 
     when {
-        state is LibraryState.Loading -> LoadingScreen("Reading your music")
+        state is LibraryState.Loading -> LoadingScreen(stringResource(R.string.songs_reading))
         tracks.isEmpty() -> Box(Modifier.fillMaxSize().padding(top = insets.top, bottom = insets.bottom), contentAlignment = Alignment.Center) {
-            MessageState(PodiumSymbol.Note, "No songs yet", noMusicMessage(actions.isNotEmpty()))
+            MessageState(PodiumSymbol.Note, stringResource(R.string.songs_no_songs), noMusicMessage(LocalContext.current, actions.isNotEmpty()))
         }
         else -> FocusList(
             items = tracks,
