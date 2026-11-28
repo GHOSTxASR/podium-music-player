@@ -140,6 +140,16 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         prefs.edit { putBoolean(KEY_NOSTALGIC, enabled) }
     }
 
+    private val _language = MutableStateFlow<String?>(prefs.getString(KEY_LANGUAGE, null))
+    override val language: StateFlow<String?> = _language.asStateFlow()
+
+    override fun setLanguage(code: String?) {
+        _language.value = code
+        prefs.edit {
+            if (code == null) remove(KEY_LANGUAGE) else putString(KEY_LANGUAGE, code)
+        }
+    }
+
     override fun setAutoplay(enabled: Boolean) {
         _autoplay.value = enabled
         prefs.edit { putBoolean(KEY_AUTOPLAY, enabled) }
@@ -283,6 +293,7 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         const val KEY_DISPLAY_IMAGE = "display_image_uri"
         const val KEY_DISPLAY_IMAGE_OPACITY = "display_image_opacity"
         const val KEY_DISPLAY_CONTRAST = "display_contrast"
+        const val KEY_LANGUAGE = "language"
         const val OPAQUE = 0xFF000000.toInt()
 
         inline fun <reified E : Enum<E>> enumOf(name: String?, default: E): E =

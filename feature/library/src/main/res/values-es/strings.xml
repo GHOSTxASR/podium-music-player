@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- File browser -->
+    <string name="file_browser_title">Archivos</string>
+    <string name="file_browser_go_up">Subir nivel</string>
+    <string name="file_browser_storage_access">Acceso al almacenamiento</string>
+    <string name="file_browser_permission_needed">Se necesita permiso de almacenamiento para explorar tus archivos.</string>
+    <string name="file_browser_open_settings">Abrir ajustes de la app</string>
+    <string name="file_browser_open_file">Abrir archivo</string>
+    <string name="file_browser_empty">No hay carpetas aquí</string>
+    <string name="file_browser_root">Almacenamiento interno</string>
+</resources>

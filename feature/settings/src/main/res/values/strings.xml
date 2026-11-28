@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings screen -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_podium_body">Podium body</string>
+    <string name="settings_full_screen">Full screen</string>
+    <string name="settings_battery_title_bar">Battery in title bar</string>
+    <string name="settings_now_playing">Now Playing</string>
+    <string name="settings_now_playing_tray">Now Playing\'s tray</string>
+    <string name="settings_keyboard">Keyboard</string>
+    <string name="settings_music_folders">Music folders</string>
+    <string name="settings_online_sources">Online music</string>
+    <string name="settings_custom_sources">Custom sources</string>
+    <string name="settings_autoplay">Autoplay</string>
+    <string name="settings_online_recommendations">Online recommendations</string>
+    <string name="settings_avoid_repeats">Avoid repeats</string>
+    <string name="settings_crossfade">Crossfade</string>
+    <string name="settings_equalizer">Equaliser</string>
+    <string name="settings_sleep_timer">Sleep timer</string>
+    <string name="settings_online_lyrics">Online lyrics</string>
+    <string name="settings_lyrics_credit">Lyrics from LRCLIB, written by its community</string>
+    <string name="settings_haptics">Haptics</string>
+    <string name="settings_click_sound">Click sound</string>
+    <string name="settings_startup_sound">Startup sound</string>
+    <string name="settings_software_update">Software update</string>
+    <string name="settings_language">Language</string>
+
+    <!-- Common values -->
+    <string name="value_on">On</string>
+    <string name="value_off">Off</string>
+    <string name="value_nostalgic">Nostalgic</string>
+    <string name="value_new">New</string>
+    <string name="value_hides_when_idle">Hides when idle</string>
+    <string name="value_always_shown">Always shown</string>
+    <string name="value_podium">Podium</string>
+    <string name="value_phone">Phone</string>
+    <string name="value_all">All</string>
+    <string name="value_blackened_steel">Blackened steel</string>
+    <string name="value_matte_black">Matte black</string>
+
+    <!-- Appearance -->
+    <string name="appearance_device_body">Device body</string>
+    <string name="appearance_virtual_display">Virtual display</string>
+    <string name="appearance_finish">Finish</string>
+    <string name="appearance_custom_color">Custom color</string>
+    <string name="appearance_grain">Grain</string>
+    <string name="appearance_glitter">Glitter</string>
+    <string name="appearance_theme">Theme</string>
+    <string name="appearance_font">Font</string>
+    <string name="appearance_lyrics_font">Lyrics font</string>
+    <string name="appearance_lyrics_theme">Lyrics theme</string>
+    <string name="appearance_background">Background</string>
+    <string name="appearance_background_color">Background color</string>
+    <string name="appearance_background_opacity">Background opacity</string>
+    <string name="appearance_contrast">Contrast</string>
+    <string name="appearance_none">None</string>
+    <string name="appearance_solid">Solid</string>
+    <string name="appearance_picture">Picture</string>
+    <string name="appearance_choose_picture">Choose a picture</string>
+    <string name="appearance_choose_another_picture">Choose another picture</string>
+
+    <!-- Music folders -->
+    <string name="music_folders_songs">songs</string>
+
+    <!-- Language values -->
+    <string name="language_automatic">Automatic (device language)</string>
+    <string name="language_english">English</string>
+    <string name="language_spanish">Español</string>
+</resources>

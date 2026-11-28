@@ -1,5 +1,6 @@
 package app.podium.feature.library
 
+import android.content.Context
 import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.Orientation
@@ -124,14 +127,14 @@ internal fun EmptyState(symbol: PodiumSymbol, title: String, message: String) {
  * Why a library list is empty, with the next step: music access is missing, or there's no music
  * in the folders Podium reads.
  */
-internal fun noMusicMessage(accessMissing: Boolean): String =
-    if (accessMissing) "Allow music access from Home, and the music on this phone appears here."
-    else "No music found on this phone. Add some songs, or pick other folders in Settings."
+internal fun noMusicMessage(context: Context, accessMissing: Boolean): String =
+    if (accessMissing) context.getString(R.string.nomusic_access_missing)
+    else context.getString(R.string.nomusic_no_music)
 
 @Composable
-internal fun noMusic(repository: LibraryRepository): String {
+internal fun noMusic(context: Context, repository: LibraryRepository): String {
     val actions by repository.pendingActions.collectAsStateWithLifecycle()
-    return noMusicMessage(actions.isNotEmpty())
+    return noMusicMessage(context, actions.isNotEmpty())
 }
 
 /**
@@ -142,14 +145,18 @@ internal fun noMusic(repository: LibraryRepository): String {
 internal fun songMenu(onPlayNext: (Track) -> Unit, onAddToQueue: (Track) -> Unit, more: List<MenuAction> = emptyList()): (Track) -> Unit {
     val overlay = LocalOverlayHost.current
     val picker = LocalPlaylistPicker.current
+    val context = LocalContext.current
+    val playNextLabel = context.getString(R.string.songmenu_play_next)
+    val addToUpNextLabel = context.getString(R.string.songmenu_add_to_up_next)
+    val addToPlaylistLabel = context.getString(R.string.songmenu_add_to_playlist)
     return { track ->
         overlay.show(
             MenuSpec(
                 track.title,
                 buildList {
-                    add(MenuAction("Play next") { onPlayNext(track) })
-                    add(MenuAction("Add to Up Next") { onAddToQueue(track) })
-                    if (picker != null) add(MenuAction("Add to playlist") { picker.show(overlay, listOf(track.id)) })
+                    add(MenuAction(playNextLabel) { onPlayNext(track) })
+                    add(MenuAction(addToUpNextLabel) { onAddToQueue(track) })
+                    if (picker != null) add(MenuAction(addToPlaylistLabel) { picker.show(overlay, listOf(track.id)) })
                     addAll(more)
                 },
             ),
@@ -166,7 +173,7 @@ fun AlbumsScreen(repository: LibraryRepository, onOpen: (AlbumId) -> Unit) {
     ListInputEffect(focus, onActivate = { albums.getOrNull(it)?.let { a -> onOpen(a.id) } })
     when {
         loaded == null -> LoadingScreen()
-        albums.isEmpty() -> EmptyState(PodiumSymbol.Album, "No albums yet", noMusic(repository))
+        albums.isEmpty() -> EmptyState(PodiumSymbol.Album, stringResource(R.string.albums_no_albums), noMusic(LocalContext.current, repository))
         else -> FocusList(
             items = albums,
             state = focus,
@@ -206,13 +213,13 @@ fun AlbumScreen(
     val menu = songMenu(
         onPlayNext,
         onAddToQueue,
-        more = if (picker != null && songs.size > 1) listOf(MenuAction("Add album to playlist") { picker.show(overlay, songs.map { it.id }) }) else emptyList(),
+        more = if (picker != null && songs.size > 1) listOf(MenuAction(stringResource(R.string.songmenu_add_album_to_playlist)) { picker.show(overlay, songs.map { it.id }) }) else emptyList(),
     )
     val activate: (Int) -> Unit = { i -> (rows.getOrNull(i) as? AlbumRow.Song)?.let { album?.let { a -> onPlay(songs, it.index, a.title) } } }
     ListInputEffect(focus, onActivate = activate, onLongPress = { i -> (rows.getOrNull(i) as? AlbumRow.Song)?.let { menu(it.track) } })
     when {
         loaded == null -> LoadingScreen()
-        album == null -> EmptyState(PodiumSymbol.Album, "This album isn't here anymore", "Its songs may have been removed. Go back to Albums.")
+        album == null -> EmptyState(PodiumSymbol.Album, stringResource(R.string.albums_album_missing), stringResource(R.string.albums_album_missing_detail))
         else -> FocusList(
             items = rows,
             state = focus,
@@ -250,7 +257,7 @@ fun ArtistsScreen(repository: LibraryRepository, onOpen: (ArtistId) -> Unit) {
     ListInputEffect(focus, onActivate = { artists.getOrNull(it)?.let { a -> onOpen(a.id) } })
     when {
         loaded == null -> LoadingScreen()
-        artists.isEmpty() -> EmptyState(PodiumSymbol.Person, "No artists yet", noMusic(repository))
+        artists.isEmpty() -> EmptyState(PodiumSymbol.Person, stringResource(R.string.artists_no_artists), noMusic(LocalContext.current, repository))
         else -> FocusList(
             items = artists,
             state = focus,
@@ -296,7 +303,7 @@ fun ArtistScreen(repository: LibraryRepository, artistId: ArtistId, onOpenAlbum:
     ListInputEffect(focus, onActivate = activate)
     when {
         loaded == null -> LoadingScreen()
-        artist == null -> EmptyState(PodiumSymbol.Person, "This artist isn't here anymore", "Their songs may have been removed. Go back to Artists.")
+        artist == null -> EmptyState(PodiumSymbol.Person, stringResource(R.string.artist_no_artist), stringResource(R.string.artist_no_artist_detail))
         else -> FocusList(
             items = rows,
             state = focus,
@@ -326,7 +333,7 @@ fun ArtistScreen(repository: LibraryRepository, artistId: ArtistId, onOpenAlbum:
                     listOf(songCount(artist.trackCount)),
                     round = true,
                 )
-                ArtistRow.AllSongs -> MenuRow("All songs", focused, leading = PodiumSymbol.PlaylistPlay, showChevron = false)
+                ArtistRow.AllSongs -> MenuRow(stringResource(R.string.artists_all_songs), focused, leading = PodiumSymbol.PlaylistPlay, showChevron = false)
                 is ArtistRow.AlbumEntry -> TrackRow(row.album.title, songCount(row.album.trackCount), focused, row.album.artworkUri, trailing = row.album.year?.toString())
             }
         }
@@ -345,12 +352,16 @@ fun FavoritesScreen(
     val (tracks, loading) = rememberTracks(repository)
     val favoriteIds by favorites.favorites.collectAsStateWithLifecycle()
     val songs = remember(tracks, favoriteIds) { tracks.filter { it.id in favoriteIds } }
+    val context = LocalContext.current
+    val favoritesContextLabel = context.getString(R.string.favorites_context_label)
+    val favoritesNoFavorites = context.getString(R.string.favorites_no_favorites)
+    val favoritesNoFavoritesDetail = context.getString(R.string.favorites_no_favorites_detail)
     val focus = rememberFocusListState("favorites")
     val menu = songMenu(onPlayNext, onAddToQueue)
-    ListInputEffect(focus, onActivate = { onPlay(songs, it, "Favorites") }, onLongPress = { menu(songs[it]) })
+    ListInputEffect(focus, onActivate = { onPlay(songs, it, favoritesContextLabel) }, onLongPress = { menu(songs[it]) })
     when {
         loading -> LoadingScreen()
-        songs.isEmpty() -> EmptyState(PodiumSymbol.Favorite, "No favorites yet", "On Now Playing, choose the heart or More to add a song.")
+        songs.isEmpty() -> EmptyState(PodiumSymbol.Favorite, stringResource(R.string.favorites_no_favorites), stringResource(R.string.favorites_no_favorites_detail))
         else -> FocusList(
             items = songs,
             state = focus,
@@ -392,7 +403,7 @@ fun CoverFlowScreen(repository: LibraryRepository, onOpen: (AlbumId) -> Unit) {
     ListInputEffect(focus, onActivate = { albums.getOrNull(it)?.let { a -> onOpen(a.id) } })
     if (loading) return
     if (albums.isEmpty()) {
-        EmptyState(PodiumSymbol.Album, "No albums yet", noMusic(repository))
+        EmptyState(PodiumSymbol.Album, stringResource(R.string.coverflow_no_albums), noMusic(LocalContext.current, repository))
         return
     }
 

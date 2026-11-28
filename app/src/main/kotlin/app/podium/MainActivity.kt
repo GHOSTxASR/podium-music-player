@@ -45,6 +45,24 @@ class MainActivity : ComponentActivity() {
     // Podium's own text size and weight, whatever the phone's text settings (D-84).
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(newBase)
+        // Language: a saved choice overrides the device language; otherwise Android's default
+        // (the device language) applies automatically through resources.
+        try {
+            val saved = newBase.getSharedPreferences("device", android.content.Context.MODE_PRIVATE)
+                .getString("language", null)
+            if (saved?.isNotBlank() == true) {
+                val config = newBase.resources.configuration
+                val locale = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    java.util.Locale.forLanguageTag(saved)
+                } else {
+                    java.util.Locale(saved)
+                }
+                config.setLocale(locale)
+                applyOverrideConfiguration(config)
+            }
+        } catch (e: Exception) {
+            // If applying the saved language fails, fall back to the device language.
+        }
         StandardText.override(newBase.resources.configuration)?.let(::applyOverrideConfiguration)
     }
 

@@ -101,6 +101,11 @@ interface DeviceSettingsRepository {
     fun setAutoplay(enabled: Boolean)
     fun setOnlineRecommendations(enabled: Boolean)
     fun setAvoidRepeats(enabled: Boolean)
+
+    /** The chosen language code (e.g. "en", "es"), or null to follow the device language. */
+    val language: StateFlow<String?>
+
+    fun setLanguage(code: String?)
 }
 
 private val Off: StateFlow<Boolean> = MutableStateFlow(false)

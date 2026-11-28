@@ -87,6 +87,8 @@ class AppearanceLayoutTest {
         override fun setAutoplay(enabled: Boolean) = Unit
         override fun setOnlineRecommendations(enabled: Boolean) = Unit
         override fun setAvoidRepeats(enabled: Boolean) = Unit
+        override val language = MutableStateFlow<String?>(null)
+        override fun setLanguage(code: String?) = Unit
     }
 
     private val glitterOn = DeviceAppearance(FinishPreset.BURGUNDY, glitter = Glitter(enabled = true))
