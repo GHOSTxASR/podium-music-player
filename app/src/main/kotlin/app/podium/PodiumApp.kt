@@ -144,6 +144,7 @@ import app.podium.core.model.ArtistId
 import app.podium.core.model.PlaylistId
 import app.podium.core.model.Track
 import app.podium.core.model.TrackId
+import app.podium.core.transfer.ImportTarget
 import app.podium.feature.library.AddSongsScreen
 import app.podium.feature.library.AlbumScreen
 import app.podium.feature.library.AlbumsScreen
@@ -217,6 +218,9 @@ import app.podium.sources.api.ArtistSummary
 import app.podium.sources.api.CapabilityAction
 import app.podium.sources.api.MusicEnvironment
 import app.podium.sources.api.RemoteContext
+import app.podium.transfer.ImportLinkScreen
+import app.podium.transfer.ImportPlaylistScreen
+import app.podium.transfer.rememberPlaylistExport
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
@@ -244,6 +248,10 @@ sealed interface Dest {
     data class Playlist(val id: String, val name: String) : Dest
     data class AddSongs(val playlistId: String) : Dest
     data class NamePlaylist(val playlistId: String? = null, val currentName: String = "") : Dest
+
+    /** Importing playlists into Music ▸ Playlists or ONLINE's (D-114), and the Spotify link for one. */
+    data class ImportPlaylists(val target: ImportTarget) : Dest
+    data class ImportLink(val target: ImportTarget) : Dest
     data object NowPlaying : Dest
     data object UpNext : Dest
 
@@ -290,6 +298,7 @@ sealed interface Dest {
 
     /** Settings ▸ Equaliser (D-76), and one of its bands. */
     data object Equalizer : Dest
+    data object LyricsLibraries : Dest
     data class EqualizerBand(val band: Int) : Dest
 
     /** A place in the ONLINE section (D-34). */
@@ -299,7 +308,7 @@ sealed interface Dest {
 private val fixedDests = listOf(
     Dest.Home, Dest.Music, Dest.CoverFlow, Dest.Albums, Dest.Artists, Dest.Songs, Dest.Favorites, Dest.Playlists, Dest.NowPlaying,
     Dest.UpNext, Dest.Lyrics, Dest.Settings, Dest.Appearance, Dest.DeviceBody, Dest.VirtualDisplay, Dest.Theme, Dest.Font,
-    Dest.LyricsFont, Dest.LyricsTheme, Dest.Background, Dest.Finish, Dest.CustomColor, Dest.DisplayColor, Dest.OnlineSources, Dest.OnlineChannel, Dest.Equalizer,
+    Dest.LyricsFont, Dest.LyricsTheme, Dest.Background, Dest.Finish, Dest.CustomColor, Dest.DisplayColor, Dest.OnlineSources, Dest.OnlineChannel, Dest.Equalizer, Dest.LyricsLibraries,
     Dest.CustomSources, Dest.AddCustomSource,
 ).associateBy { it.toString() }
 
@@ -315,6 +324,8 @@ private fun Dest.encode(): String = when (this) {
     is Dest.Playlist -> "Playlist:$id\u0000$name"
     is Dest.AddSongs -> "AddSongs:$playlistId"
     is Dest.NamePlaylist -> "NamePlaylist:${playlistId.orEmpty()}\u0000$currentName"
+    is Dest.ImportPlaylists -> "ImportPlaylists:${target.name}"
+    is Dest.ImportLink -> "ImportLink:${target.name}"
     else -> toString()
 }
 
@@ -334,6 +345,8 @@ private fun decodeDest(text: String): Dest? = when {
     text.startsWith("AddSongs:") -> Dest.AddSongs(text.removePrefix("AddSongs:"))
     text.startsWith("NamePlaylist:") -> text.removePrefix("NamePlaylist:").split('\u0000', limit = 2).takeIf { it.size == 2 }
         ?.let { (id, name) -> Dest.NamePlaylist(id.ifEmpty { null }, name) }
+    text.startsWith("ImportPlaylists:") -> ImportTarget.entries.firstOrNull { it.name == text.removePrefix("ImportPlaylists:") }?.let(Dest::ImportPlaylists)
+    text.startsWith("ImportLink:") -> ImportTarget.entries.firstOrNull { it.name == text.removePrefix("ImportLink:") }?.let(Dest::ImportLink)
     else -> fixedDests[text]
 }
 
@@ -356,6 +369,8 @@ private fun titleOf(dest: Dest, graph: AppGraph): String = when (dest) {
     is Dest.Playlist -> graph.playlists.playlists.collectAsStateWithLifecycle().value?.firstOrNull { it.id == dest.id }?.name ?: dest.name
     is Dest.AddSongs -> "Add songs"
     is Dest.NamePlaylist -> if (dest.playlistId == null) "New playlist" else "Rename"
+    is Dest.ImportPlaylists -> "Import a playlist"
+    is Dest.ImportLink -> "Spotify link"
     Dest.NowPlaying -> "Now Playing"
     Dest.UpNext -> "Up Next"
     Dest.Lyrics -> "Lyrics"
@@ -375,6 +390,7 @@ private fun titleOf(dest: Dest, graph: AppGraph): String = when (dest) {
     Dest.DisplayColor -> "Background color"
     is Dest.Level -> dest.level.label
     Dest.Equalizer -> "Equaliser"
+    Dest.LyricsLibraries -> "Lyrics libraries"
     is Dest.EqualizerBand -> app.podium.feature.settings.bandLabel(dest.band)
     Dest.OnlineSources -> graph.onlineService.state.collectAsStateWithLifecycle().value?.name ?: "Online music"
     Dest.OnlineChannel -> "Channel"
@@ -974,6 +990,9 @@ private fun PreviousColumn(previous: Dest, current: Dest, graph: AppGraph, navig
         is Dest.Playlist -> current.id
         is Dest.AddSongs -> PlaylistKeys.ADD_SONGS
         is Dest.NamePlaylist -> if (current.playlistId == null) PlaylistKeys.NEW else PlaylistKeys.RENAME
+        // ONLINE's entries are keyed by their labels.
+        is Dest.ImportPlaylists -> if (current.target == ImportTarget.LOCAL) PlaylistKeys.IMPORT else "Import a playlist"
+        is Dest.ImportLink -> "link"
         Dest.NowPlaying -> snapshot.item?.trackId?.value
         // Settings rows are keyed by their enum names.
         Dest.Appearance -> "Appearance"
@@ -989,6 +1008,7 @@ private fun PreviousColumn(previous: Dest, current: Dest, graph: AppGraph, navig
         Dest.DisplayColor -> "BackgroundColor"
         is Dest.Level -> current.level.name
         Dest.Equalizer -> "Equalizer"
+        Dest.LyricsLibraries -> "LyricsLibraries"
         is Dest.EqualizerBand -> "Band(index=${current.band})"
         Dest.CustomSources -> "CustomSources"
         is Dest.CustomSource -> current.id
@@ -1062,6 +1082,7 @@ private fun ScreenContent(
     }
     val playNext: (Track) -> Unit = { controller.playNext(listOf(it.id)) }
     val addToQueue: (Track) -> Unit = { controller.addToQueue(listOf(it.id)) }
+    val export = rememberPlaylistExport(graph.transfer)
     when (screen) {
         Dest.Home -> {
             val snapshot by controller.snapshot.collectAsStateWithLifecycle()
@@ -1106,6 +1127,7 @@ private fun ScreenContent(
             graph.playlists,
             onOpen = { navigator.push(Dest.Playlist(it.id, it.name)) },
             onNew = { navigator.push(Dest.NamePlaylist()) },
+            onImport = { navigator.push(Dest.ImportPlaylists(ImportTarget.LOCAL)) },
         )
         is Dest.Playlist -> PlaylistScreen(
             graph.playlists,
@@ -1121,8 +1143,19 @@ private fun ScreenContent(
             onAddSongs = { navigator.push(Dest.AddSongs(screen.id)) },
             onRename = { navigator.push(Dest.NamePlaylist(screen.id, it)) },
             onDeleted = { navigator.pop() },
+            onExport = { name -> export(ImportTarget.LOCAL, screen.id, name) },
         )
         is Dest.AddSongs -> AddSongsScreen(graph.library, graph.playlists, screen.playlistId)
+        is Dest.ImportPlaylists -> ImportPlaylistScreen(
+            graph.transfer,
+            screen.target,
+            onLink = { navigator.push(Dest.ImportLink(screen.target)) },
+            onOpen = { target, id, name ->
+                navigator.push(if (target == ImportTarget.LOCAL) Dest.Playlist(id, name) else Dest.Online(OnlinePlace.MyPlaylist(id, name)))
+            },
+            onClose = { navigator.pop() },
+        )
+        is Dest.ImportLink -> ImportLinkScreen(graph.transfer, screen.target, onStarted = { navigator.pop() })
         is Dest.NamePlaylist -> NamePlaylistScreen(
             graph.playlists,
             screen.playlistId,
@@ -1202,7 +1235,10 @@ private fun ScreenContent(
             customSources = graph.customSources,
             onCustomSources = { navigator.push(Dest.CustomSources) },
             softwareUpdate = remember(graph) { app.podium.update.SoftwareUpdate(graph.updates, checksByItself = !BuildConfig.DEBUG) },
+            lyricsLibraries = graph.lyricsLibraryChoices,
+            onLyricsLibraries = { navigator.push(Dest.LyricsLibraries) },
         )
+        Dest.LyricsLibraries -> app.podium.feature.settings.LyricsLibrariesScreen(settings, graph.lyricsLibraryChoices)
         Dest.Equalizer -> app.podium.feature.settings.EqualizerScreen(settings, onBand = { navigator.push(Dest.EqualizerBand(it)) })
         is Dest.EqualizerBand -> app.podium.feature.settings.EqualizerBandScreen(settings, screen.band, onDone = { navigator.pop() })
         Dest.OnlineSources -> OnlineServiceScreen(graph.onlineService, onChannels = { navigator.push(Dest.OnlineChannel) })
@@ -1563,9 +1599,24 @@ private fun riseFromMiniPlayer(motion: PodiumMotion): Map<String, Any> {
 private fun rememberOnlineActions(graph: AppGraph, navigator: Navigator): OnlineActions {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val export = rememberPlaylistExport(graph.transfer)
     return remember(graph, navigator, context) {
         val controller = graph.playbackController
         object : OnlineActions {
+            override val canTransferPlaylists: Boolean get() = true
+
+            override fun importPlaylists() = navigator.push(Dest.ImportPlaylists(ImportTarget.ONLINE))
+
+            override fun exportPlaylist(id: String, name: String) = export(ImportTarget.ONLINE, id, name)
+
+            override fun playlistSync(id: String) = graph.playlistSync.status(id)
+
+            override fun setPlaylistSync(id: String, on: Boolean) = graph.playlistSync.setOn(id, on)
+
+            override val canSyncPlaylists: Boolean get() = graph.playlistSync.available
+
+            override suspend fun syncPlaylistHere(id: app.podium.core.model.PlaylistId) = graph.playlistSync.keepHere(id)
+
             private fun startRadio(seed: List<Track>, label: String) {
                 if (seed.isEmpty()) return
                 graph.catalog.remember(seed)

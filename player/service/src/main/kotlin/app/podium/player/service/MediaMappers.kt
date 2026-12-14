@@ -97,6 +97,18 @@ object QueueMediaItems {
     fun withKind(mediaItem: MediaItem, kind: StreamKind, servedBy: SourceId? = null): MediaItem =
         mediaItem.buildUpon().setUri(uriFor(QueueUid(mediaItem.mediaId), kind, servedBy)).setMimeType(kind.mimeType).build()
 
+    /**
+     * The request for [media]'s bytes in place of the queue's own: its address and the headers the
+     * source binds to it, and, for a whole file the source vouches for, its cache key (D-111), so the
+     * stream cache keeps it under the song rather than under an address that changes with every
+     * refresh. Without a key a request is never cached ([StreamDataSourceFactory]).
+     */
+    @OptIn(UnstableApi::class)
+    fun streamSpec(dataSpec: androidx.media3.datasource.DataSpec, media: PlayableMedia): androidx.media3.datasource.DataSpec {
+        val spec = dataSpec.withUri(Uri.parse(media.uri)).withAdditionalHeaders(media.headers)
+        return if (media.cacheable && media.cacheKey.isNotBlank()) spec.buildUpon().setKey(media.cacheKey).build() else spec.buildUpon().setKey(null).build()
+    }
+
     /** Whether the item at [uri] was built for [selection]: the same kind of stream, and the same source if it names one. */
     fun fits(uri: Uri, selection: app.podium.sources.api.resolve.Selection): Boolean =
         kindOf(uri) == StreamKind.of(selection.media) && servedByOf(uri).let { it == null || it == selection.servedBy }
@@ -226,6 +238,103 @@ object PlaybackErrors {
     }
 
     private val REFUSED_CODES = setOf(401, 403, 404, 410)
+
+    /**
+     * A problem that passes (D-111): no network, a timeout, a server error or rate limit, the source
+     * resting, or a resolve that failed for one of these. Worth trying the same song again; nothing
+     * about the song itself.
+     */
+    fun isTransient(error: Throwable?): Boolean {
+        var cause: Throwable? = error
+        while (cause != null) {
+            when (cause) {
+                is PodiumReopenException -> return false
+                is PodiumResolveException -> return cause.healthOutcome in TRANSIENT_OUTCOMES ||
+                    (cause.healthOutcome == null && cause.missReason == app.podium.sources.api.MissReason.SOURCE_UNAVAILABLE)
+                is HttpDataSource.InvalidResponseCodeException -> return cause.responseCode == 408 || cause.responseCode == 429 || cause.responseCode in 500..599
+                is HttpDataSource.CleartextNotPermittedException -> return false
+                is androidx.media3.common.ParserException -> return false
+                // Couldn't connect, or the connection broke or timed out.
+                is HttpDataSource.HttpDataSourceException -> return true
+                is java.net.SocketTimeoutException, is java.net.UnknownHostException, is java.net.ConnectException,
+                is java.net.SocketException, is javax.net.ssl.SSLException -> return true
+            }
+            cause = cause.cause
+        }
+        return false
+    }
+
+    private val TRANSIENT_OUTCOMES = setOf(HealthOutcome.NETWORK_FAILURE, HealthOutcome.SERVER_ERROR, HealthOutcome.RATE_LIMIT, HealthOutcome.UNKNOWN)
+
+    /**
+     * What the engine deals with at once rather than the player retrying it (D-111): a refused stream
+     * (a fresh one is asked for), an item built for another kind of stream (rebuilt), a song no source
+     * can play now for a reason that won't pass by waiting.
+     */
+    fun isHandledByEngine(error: Throwable?): Boolean {
+        var cause: Throwable? = error
+        while (cause != null) {
+            when (cause) {
+                is PodiumReopenException -> return true
+                is PodiumResolveException -> return !isTransient(cause)
+                is HttpDataSource.InvalidResponseCodeException -> return cause.responseCode in REFUSED_CODES
+            }
+            cause = cause.cause
+        }
+        return false
+    }
+
+    /** The HTTP status that ended [error]'s request, when one did. */
+    fun responseCodeOf(error: Throwable?): Int? {
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) return cause.responseCode
+            cause = cause.cause
+        }
+        return null
+    }
+
+    /** The wait the server asked for (`Retry-After`, in seconds or as an HTTP date), when it said one. */
+    fun retryAfterMillis(error: Throwable?, nowMillis: Long = System.currentTimeMillis()): Long? {
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) {
+                val value = cause.headerFields.entries.firstOrNull { it.key.equals("Retry-After", ignoreCase = true) }?.value?.firstOrNull()?.trim()
+                    ?: return null
+                value.toLongOrNull()?.let { return (it * 1000).coerceAtLeast(0) }
+                return runCatching {
+                    java.time.ZonedDateTime.parse(value, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowMillis
+                }.getOrNull()?.coerceAtLeast(0)
+            }
+            cause = cause.cause
+        }
+        return null
+    }
+
+    /**
+     * [error]'s cause chain for the log: the player's code, then each cause's kind, its HTTP status
+     * and the engine's own words. Never a message from below the engine: it can hold a stream's address.
+     */
+    fun describe(error: PlaybackException): String = buildString {
+        append(error.errorCodeName)
+        var cause: Throwable? = error.cause
+        var depth = 0
+        while (cause != null && depth < MAX_CAUSES) {
+            append(" <- ").append(cause.javaClass.simpleName)
+            when (cause) {
+                is HttpDataSource.InvalidResponseCodeException -> {
+                    append(' ').append(cause.responseCode)
+                    retryAfterMillis(cause)?.let { append(" retry-after ").append(it).append(" ms") }
+                }
+                is PodiumResolveException -> append(" \"").append(cause.message).append("\" ").append(cause.healthOutcome ?: cause.missReason)
+                is PodiumReopenException -> append(' ').append(cause.kind)
+            }
+            cause = cause.cause
+            depth++
+        }
+    }
+
+    private const val MAX_CAUSES = 8
 
     /**
      * The engine's classification as a stable name, for the session ([PodiumExtras.LAST_ERROR]).

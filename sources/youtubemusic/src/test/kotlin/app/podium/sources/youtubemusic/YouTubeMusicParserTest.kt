@@ -258,4 +258,21 @@ class YouTubeMusicParserTest {
         assertEquals(listOf("Listener Name", "ishmaboy"), channels.map { it.name })
         assertEquals(listOf(null, "112233445566778899001"), channels.map { it.pageId })
     }
+
+    @Test
+    fun `a playlist made in the account answers with its id, and a change with whether it was taken (D-115)`() {
+        assertEquals("PLabc123", YouTubeMusicParser.createdPlaylist(json("""{"playlistId":"PLabc123"}""")))
+        assertNull(YouTubeMusicParser.createdPlaylist(json("""{"error":{"code":400}}""")))
+        assertTrue(YouTubeMusicParser.edited(json("""{"status":"STATUS_SUCCEEDED","playlistEditResults":[]}""")))
+        assertFalse(YouTubeMusicParser.edited(json("""{"status":"STATUS_FAILED"}""")))
+        assertFalse(YouTubeMusicParser.edited(json("""{}""")))
+    }
+
+    @Test
+    fun `only the account's own playlist reads as one it may change (D-115)`() {
+        val own = json("""{"header":{"musicEditablePlaylistDetailHeaderRenderer":{"header":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"Mine"}]}}}}}}""")
+        val theirs = json("""{"header":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"Charts"}]}}}}""")
+        assertTrue(YouTubeMusicParser.editable(own))
+        assertFalse(YouTubeMusicParser.editable(theirs))
+    }
 }

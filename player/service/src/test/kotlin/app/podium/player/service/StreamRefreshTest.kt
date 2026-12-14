@@ -5,7 +5,6 @@ import android.os.Looper
 import androidx.media3.common.Player
 import androidx.media3.test.utils.TestExoPlayerBuilder
 import androidx.media3.test.utils.robolectric.RobolectricUtil
-import androidx.media3.test.utils.robolectric.TestPlayerRunHelper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.podium.core.common.Clock
@@ -54,9 +53,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A stream URL refused mid-play (an expired or revoked signed URL: HTTP 403) is asked for afresh
- * from the same source and playback carries on; a refusal never reads as "sign in again" and never
- * benches the source.
+ * A stream URL refused mid-play (an expired or revoked signed URL, or one asked for over another
+ * network: HTTP 403) is asked for afresh from the same source and playback carries on; a refusal
+ * never reads as "sign in again" and never benches the source. A stream whose server is busy for a
+ * moment (HTTP 503) is tried again where it was, not skipped (D-111).
  */
 @RunWith(AndroidJUnit4::class)
 class StreamRefreshTest {
@@ -68,14 +68,14 @@ class StreamRefreshTest {
     private val server = TinyServer(audio = runBlocking { toneFile() })
 
     /** An online source whose signed URLs go stale: the first answer is refused; after it's forgotten, a fresh one plays. */
-    private inner class ExpiringSource(var freshAfterForget: Boolean) : MusicSource {
+    private inner class ExpiringSource(var freshAfterForget: Boolean, private val path: String? = null) : MusicSource {
         val forgotten = AtomicInteger()
         override val descriptor = SourceDescriptor(SourceId("expiring"), "Expiring", "Expiring", Basis.UNOFFICIAL_API, environment = MusicEnvironment.ONLINE)
         override val capabilities = MutableStateFlow(SourceCapabilities(mapOf(Capability.DIRECT_STREAM to CapabilityState.Available)))
         override val playback = object : PlaybackFacet {
             override val routes = setOf(PlaybackRoute.DIRECT)
             override suspend fun resolve(track: Track, quality: QualityRequest, purpose: Purpose): FacetResolution {
-                val path = if (freshAfterForget && forgotten.get() > 0) "/fresh" else "/stale"
+                val path = path ?: if (freshAfterForget && forgotten.get() > 0) "/fresh" else "/stale"
                 return FacetResolution.Resolved(
                     PlaybackTarget.DirectStream(
                         track.id,
@@ -166,21 +166,48 @@ class StreamRefreshTest {
         catalog.remember(songs)
         runBlocking { assertTrue(engine.playContext(songs.map { it.id }, 0, "Test", shuffle = false)) }
 
-        TestPlayerRunHelper.run(engine.player).untilPlayerError()
+        // Each song's stream is asked for afresh a few times (a network change can refuse a fresh one
+        // too), then given up on; the last song's error stops the music.
+        RobolectricUtil.runMainLooperUntil(
+            { engine.player.playerError != null && engine.player.currentMediaItemIndex == 1 && source.forgotten.get() >= 6 },
+            20_000,
+            androidx.media3.common.util.Clock.DEFAULT,
+        )
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
-        TestPlayerRunHelper.run(engine.player).untilPlayerError()
 
-        assertEquals(1, source.forgotten.get(), "asked afresh once, not in a loop")
+        assertEquals(6, source.forgotten.get(), "asked afresh three times a song, not in a loop")
         val error = engine.lastError
         assertIs<PodiumError.NotPlayable>(error, "not AuthRequired: nobody needs to sign in")
         assertTrue(health.canAttempt(source.descriptor.id), "one song's refused stream leaves the source usable")
     }
 
-    /** Serves [audio] at /fresh and refuses everything else with 403, one connection at a time. */
+    @Test
+    fun `a busy server is tried again on the same song, not skipped`() {
+        val source = ExpiringSource(freshAfterForget = false, path = "/busy")
+        val engine = engineFor(source)
+        val songs = listOf(source.song("busy0000001"), source.song("busy0000002"))
+        catalog.remember(songs)
+        server.busyFailures.set(3)
+        runBlocking { assertTrue(engine.playContext(songs.map { it.id }, 0, "Test", shuffle = false)) }
+
+        RobolectricUtil.runMainLooperUntil({ engine.player.isPlaying }, 20_000, androidx.media3.common.util.Clock.DEFAULT)
+
+        assertEquals(0, engine.player.currentMediaItemIndex, "the same song plays")
+        assertEquals(4, server.requests.count { it == "/busy" }, "three refusals, then the song")
+        assertEquals(0, source.forgotten.get(), "a busy server isn't a refused stream: the same address is tried again")
+        assertEquals(null, engine.lastError)
+        assertTrue(health.canAttempt(source.descriptor.id))
+    }
+
+    /**
+     * Serves [audio] at /fresh, and at /busy after answering 503 [busyFailures] times; refuses
+     * everything else with 403, one connection at a time.
+     */
     private class TinyServer(private val audio: File) {
         private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         val port: Int get() = socket.localPort
         val requests: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+        val busyFailures = AtomicInteger(0)
 
         init {
             thread(isDaemon = true, name = "tiny-server") {
@@ -192,7 +219,9 @@ class StreamRefreshTest {
                         while (reader.readLine()?.isNotEmpty() == true) Unit
                         requests += path
                         val out = c.getOutputStream()
-                        if (path == "/fresh") {
+                        if (path == "/busy" && busyFailures.getAndDecrement() > 0) {
+                            out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        } else if (path == "/fresh" || path == "/busy") {
                             val bytes = audio.readBytes()
                             out.write("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
                             out.write(bytes)

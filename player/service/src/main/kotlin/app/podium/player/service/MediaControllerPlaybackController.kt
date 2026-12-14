@@ -181,11 +181,21 @@ class MediaControllerPlaybackController(
         val current = c.currentMediaItem
         if (c.playbackState == Player.STATE_READY) readyMediaId = current?.mediaId
         val extrasForItem = sessionExtras.takeIf { it.getString(PodiumExtras.CURRENT_UID) == current?.mediaId }
-        val recovery = extrasForItem?.getString(PodiumExtras.RECOVERY)?.let { runCatching { Recovery.valueOf(it) }.getOrNull() }
-        // While a refused stream is being replaced, the song is loading again, not failing.
-        val refreshing = recovery == Recovery.REFRESHING_STREAM
-        val error = if (refreshing) null else c.playerError?.let {
-            PlaybackErrors.fromKind(extrasForItem?.getString(PodiumExtras.LAST_ERROR)) ?: PlaybackErrors.fromCode(it.errorCode)
+        // A skip's note belongs to the song after the one that failed, which the extras may not name yet.
+        val recovery = (extrasForItem ?: sessionExtras.takeIf { it.getString(PodiumExtras.RECOVERY) == Recovery.SKIPPING.name })
+            ?.getString(PodiumExtras.RECOVERY)?.let { runCatching { Recovery.valueOf(it) }.getOrNull() }
+        // While a refused stream is being replaced, or the source is being reached again, the song is
+        // loading again, not failing (D-111).
+        val refreshing = recovery == Recovery.REFRESHING_STREAM || recovery == Recovery.RECONNECTING
+        val error = when {
+            refreshing -> null
+            // The engine skips at once (D-111): the next song may already be loading while the note
+            // says why the last one didn't play.
+            recovery == Recovery.SKIPPING -> PlaybackErrors.fromKind(sessionExtras.getString(PodiumExtras.LAST_ERROR))
+                ?: c.playerError?.let { PlaybackErrors.fromCode(it.errorCode) }
+            else -> c.playerError?.let {
+                PlaybackErrors.fromKind(extrasForItem?.getString(PodiumExtras.LAST_ERROR)) ?: PlaybackErrors.fromCode(it.errorCode)
+            }
         }
         val facts = PlayerFacts(
             phase = if (refreshing) EnginePhase.BUFFERING else when (c.playbackState) {

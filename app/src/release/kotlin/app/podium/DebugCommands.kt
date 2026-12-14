@@ -10,4 +10,5 @@ internal fun handleDebugIntent(intent: Intent?, graph: AppGraph) = Unit
 internal fun applyDebugWindowCommand(intent: Intent?, activity: android.app.Activity) = Unit
 
 /** Release builds keep no diagnostics. */
-internal fun installDebugDiagnostics() = Unit
+@Suppress("UNUSED_PARAMETER")
+internal fun installDebugDiagnostics(graph: AppGraph) = Unit

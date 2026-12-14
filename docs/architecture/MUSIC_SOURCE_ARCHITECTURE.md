@@ -194,6 +194,11 @@ interface AuthFacet            { val state: StateFlow<AuthState>; fun begin(): A
 interface QueueSyncFacet       { suspend fun save(snapshot: QueueSnapshot); suspend fun load(): QueueSnapshot? }
 ```
 
+As built, an online account's library is `accountLibrary: AccountLibraryFacet?` (liked songs, saved
+playlists, albums, artists, history; likes written) and its own playlists are written through
+`accountPlaylists: AccountPlaylistsFacet?` (D-115: read whole, create private, add, remove by entry,
+rename), which keeps ONLINE's playlists in sync with the account. Neither is ever used for LOCAL (D-34).
+
 ## 6. Source registry & connected sources
 
 ### 6.1 Connected source
@@ -245,6 +250,8 @@ sealed interface SourceHealth {
 - Health is **per source instance** (a LAN server can be unreachable while the internet works).
 - Every resolve/search records an outcome to `SourceHealthMonitor`; health feeds `ConnectedSource.connectionState` and resolver ordering.
 - **As implemented:** the breaker opens on 3 consecutive infrastructure failures (network, server, unknown). It backs off 30 s, then 2 min, then 10 min. When the backoff expires, the next real request is the probe (there is no separate `ping`). A failure while the breaker is still open (a source asked anyway because every breaker was open, §11.2) keeps it open for the same time: only a failed probe lengthens the backoff (D-37).
+- **The fallback source has no breaker (D-111).** The source every song of its environment plays from and falls back to (YouTube Music for ONLINE, set by the app graph with `SourceHealthMonitor.usePolicy(…, HealthPolicy.FALLBACK)`) is never `Unreachable`: failures only make it `Degraded`, because benching it leaves nothing to play and only stops the music (issue #22). Its rate limit rests it as long as a real `Retry-After` asks (capped at 10 min), 10 s without one. Custom sources and any other source keep the breaker.
+- **Rate limits stand (D-111):** for every source, a failure during a rate limit's rest doesn't end the rest early, and a second limit never shortens a longer one.
 
 ## 8. Stream resolution
 

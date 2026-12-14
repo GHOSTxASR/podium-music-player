@@ -59,13 +59,18 @@ Mapping the brief's list: **Idle, Loading, Buffering, Playing, Paused, Ended, Er
 | Ended | UserPlay | Loading (restart queue from first item) | |
 | any | PlayerError(e) | Error(e, policy(e)) | |
 | Error(_, AwaitNetwork) | NetworkRestored | Loading(RESOLVING) | same item, same position |
-| Error(_, SkipAfter) | timer | Loading(next) | if 3 consecutive items fail → Error(e, Halt) |
+| Error(_, SkipAfter) | at once (the note stays 1.5 s) | Loading(next) | if 3 consecutive items fail → Error(e, Halt) (D-111: no timer; a player waiting in error holds no wake lock) |
 | Error(_, Halt) | UserPlay / user picks item | Loading | |
 | any | Stop / QueueEmptied | Idle | |
 
 \* If `skip_unavailable_offline` is on and a later queue item is playable offline, skip to it instead of waiting.
 
 **Recovery policies:** `Retry(n, backoff)` for transient network/5xx (max 2 retries, 1 s/3 s, re-resolving the URL because expired URLs present as 403); `SkipAfter(d)` for StreamUnavailable/UnsupportedFormat/NotFound/Corrupt; `AwaitNetwork` for Offline; `Reauth` for AuthRequired (shows a banner linking to source settings); `Halt` after 3 consecutive failures to avoid skip storms.
+
+**As implemented (D-111, issue #22):**
+- **A passing problem** (no network, a timeout, 408/429/5xx, a resolve that failed for one of these, the source resting) is retried by the player itself, buffering, so it keeps its wake and Wi-Fi locks: at once, then 1, 2, 4, 8, 15 s (and `Retry-After`, up to a minute), for up to 90 s from the first failure in a row (`PodiumLoadErrorPolicy`). Now Playing shows `Recovery.RECONNECTING` ("Can't reach the music source. Trying again…") while nothing plays. A network change makes a waiting song try again at once and forgets queued songs' stream addresses.
+- **A refused stream** (401/403/404/410) is asked for afresh from the source that served it (D-18) up to 3 times per song within 3 minutes, by the loader at the same position (`Recovery.REFRESHING_STREAM`), then counts as the song failing.
+- **Skips happen at once** (`Recovery.SKIPPING`, its note up 1.5 s at least). Three songs in a row that can't play for their own reasons → `Halt`. A song lost to a passing problem after its 90 s is skipped once; a second in a row pauses the music on it with the reason and "press play" (`AwaitNetwork`, the listener's play is the network restored).
 
 ## 4. Seek region
 - `UserSeek(ms)` → `Seeking(ms)`; status unchanged (seeking while paused stays Paused). `SeekCompleted` → `None`.

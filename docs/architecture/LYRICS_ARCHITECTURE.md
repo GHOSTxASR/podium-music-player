@@ -2,7 +2,8 @@
 
 Status: implemented (core:lyrics, feature:nowplaying `LyricsScreen`), 2026-10-06; Continuous line
 theme (§12) 2026-10-12.
-Decisions: D-11 (consent), D-39 (provider and full-screen lyric mode), D-81 (Continuous line).
+Decisions: D-11 (consent), D-39 (provider and full-screen lyric mode), D-81 (Continuous line), D-116
+(the lyrics libraries, Latin letters, no lyrics for videos; §15).
 
 Now Playing ▸ Lyrics turns the whole virtual display into the lyric. Podium never claims words it
 can't stand behind: lyrics are shown only when a provider's record is confidently the same recording,
@@ -16,7 +17,8 @@ LyricsScreen (feature:nowplaying) ── LyricsGateway (interface, app supplies 
         │                         LyricsRepository (core:lyrics) ── consent gate (D-11)
         │                                   │            └── LyricsCache (file, app cache dir)
         ▼                                   ▼
-  LyricLayout (pure)                 LyricsProvider ── LrclibProvider ── LyricsHttp (https only)
+  LyricLayout (pure)                 LyricsChain ── LrcRed, BiniLyrics, BetterLyrics, LyricsPlus,
+                                             │        Unison, LrclibProvider, KuGou ── LyricsHttp (https only)
                                              └── LyricsMatcher (Podium's identity rules)
 ```
 
@@ -38,6 +40,8 @@ LRCLIB was checked live on 2026-10-06 from the build machine: `GET /api/get?trac
 returns one record (`id, trackName, artistName, albumName, duration` (seconds, float), `instrumental`,
 `plainLyrics`, `syncedLyrics`), or `404` with `"TrackNotFound"`. `GET /api/search?track_name=…&artist_name=…`
 returns a list of the same records. No key, no cookies.
+
+Since D-116 LRCLIB is one of seven libraries asked together (§15).
 
 Podium asks by **metadata only** (title, artist, album, length) — never by any music service's id, so
 the feature works the same for local files and online songs and providers never leak into it.
@@ -137,8 +141,9 @@ asked for again.
 ## 6. Repository, consent and cache
 
 - **Consent (D-11):** the first time lyrics are needed and consent isn't given, the screen says
-  "Find lyrics online? Podium sends the song title, artist, album and length to LRCLIB. Press Center
-  to allow." Settings ▸ Online lyrics turns it on or off. Without consent nothing leaves the device;
+  "Find lyrics online? Podium sends the song title, artist, album and length to the lyrics libraries
+  chosen in Settings. Press Center to allow." (with one library left on, its name). Settings ▸ Online
+  lyrics turns it on or off. Consent given for LRCLIB alone, before D-116, is asked again. Without consent nothing leaves the device;
   previously cached lyrics still show.
 - **Cache:** small JSON files in `cacheDir/lyrics` (the system may clear them; that only costs a
   request), plus 64 recent entries in memory. Found lyrics are kept 30 days, "not found" 3 days,
@@ -188,7 +193,7 @@ fades — the whole virtual display is the lyric.
   5 s). Center: while reading, jumps playback to the line read — **only if the player can seek**
   (`controls.seek`; otherwise a reject haptic and following resumes); while following, play/pause;
   on consent, allows; on an error, retries. Menu goes back. A tap or a Center long-press shows the
-  song, the artist and "Lyrics from LRCLIB" for 4 s.
+  song, the artist and "Lyrics from …" (the library whose words these are) for 4 s.
 - **Plain lyrics** are moved through with the Wheel and are labelled "Not synced: turn the Wheel to
   read" in the details; they are never auto-advanced with invented timing.
 - **Accessibility:** the line is a polite live region with the full text as its description.
@@ -208,18 +213,19 @@ fades — the whole virtual display is the lyric.
 |---|---|---|
 | nothing playing | Nothing playing | Choose a song, then open its lyrics. |
 | loading | Finding lyrics | |
-| consent | Find lyrics online? | Podium sends the song title, artist, album and length to LRCLIB. Press Center to allow. Menu goes back. |
+| consent | Find lyrics online? | Podium sends the song title, artist, album and length to the lyrics libraries chosen in Settings. Press Center to allow. Menu goes back. |
 | not found | No lyrics found | Lyrics for this song aren't available. (Classic: the orb, with "No lyrics found" small at the top, D-83.) |
 | offline | Lyrics unavailable offline | Connect, then press Center to try again. |
 | rate limited | The lyrics service is busy | It asked Podium to wait. Podium asks again by itself in 40 s. (The time left; Center does nothing meanwhile, D-84.) |
 | live radio | Live radio | A station plays many songs, so it has no lyrics here. Choose a song to see its words. (D-90) |
+| video | Videos play without lyrics | Podium looks up words for songs only. Play the song itself to see its words. (D-116: nothing is asked) |
 | failed | Couldn't load lyrics | Press Center to try again. |
 | instrumental | Instrumental | This song has no words. (Classic: the orb, with "Instrumental" small at the top, D-83; Continuous line: its line art.) |
 
 ## 9. Attribution and licensing
 
-- Settings shows "Lyrics from LRCLIB, written by its community"; the lyric details show
-  "Lyrics from LRCLIB".
+- Settings ▸ Lyrics libraries lists each library and ends "Lyrics are written by each library's
+  community"; the lyric details name the library the words came from ("Lyrics from KuGou").
 - LRCLIB's server code is MIT; its lyrics are user-contributed and remain the property of their
   rights holders. Podium displays them for personal use at the listener's request, keeps a local
   cache only for that, and never redistributes, exports or uploads lyrics. Before any public release
@@ -622,3 +628,51 @@ microphone input, WebGL or React is used. Per CLAUDE.md, `RuntimeShader` stays i
 - **Measured on the Nothing Phone (3a), 2026-10-15**, test tones with invented lyrics, Glass
   finish, during the orb's hold: 376 frames in about 3.6 s, **0 janky frames**. UI thread 0.8 ms
   and render thread 2.7 ms a frame (p50), GPU 12–14 ms, about the shell's own.
+
+## 15. The lyrics libraries, Latin letters, and videos (D-116)
+
+Ported from AETHER (`core/lyrics`, GPL-3.0), whose libraries follow BitChord's lyrics providers.
+
+- **Seven libraries, asked together** (`LyricsChain`): those that time words first — lrc.red (Apple's
+  timings, by the song's ISRC when there is one), BiniLyrics, BetterLyrics (asked without the album),
+  LyricsPlus (four mirrors), Unison — then those that time lines: LRCLIB and KuGou. Words timed word by
+  word beat words timed by line, which beat an instrumental answer, which beats plain words; among
+  answers alike the earlier library wins. The chain waits at most 7 s and stops as soon as no library
+  still out could beat what it has. An answer whose last line starts more than 8 s past the song's end
+  is another recording's and is dropped.
+- **Every library is held to §3.** Each candidate a library offers is checked by `LyricsMatcher`
+  before its words are read. For lyrics only, a name filed with its other name in brackets (KuGou's
+  "BTS (防弹少年团)") counts as both; the matcher that decides which copy of a song plays
+  (`sources:api`) is not changed.
+- **Settings ▸ Lyrics libraries** turns each library on or off (all on by default); Online lyrics
+  (consent) still governs them all. The words' credit is the library they came from, cached with them
+  (cache keys `v3`).
+- **Lyrics in Latin letters** (Settings ▸ Appearance ▸ Virtual display ▸ Lyrics in Latin letters, off
+  by default): a line in another script is shown in Latin letters with the line's own words beneath,
+  smaller. Worked out on the phone (`Romaniser`, Android's ICU; Korean by `Hangul`, the Revised
+  Romanization as it's said); nothing is sent anywhere. Chinese is given in pinyin, Japanese kana in
+  Hepburn; a Japanese line with kanji stays as it is (its reading needs a dictionary). Each word is
+  romanised on its own and keeps its own time (`LatinLyrics`): a timed word that becomes two Latin words
+  gives them both its start. The orb, the timing and the Continuous line read the Latin lyrics as any
+  lyrics; the original line under it is drawn by Classic only.
+- **Videos ask for no lyrics.** A music video or any other video (`MediaKind.MUSIC_VIDEO`, `VIDEO`)
+  sends nothing; the screen says "Videos play without lyrics".
+- **Hosts** (https only, after consent; title, artist, album and length): lrc.red,
+  lyrics-api.binimum.org (and the TTML document its answer points to), lyrics-api.boidu.dev,
+  lyricsplus.prjktla.workers.dev and its three mirrors, unison.boidu.dev, lrclib.net,
+  mobileservice.kugou.com and lyrics.kugou.com. See `docs/security.md` §9.
+- **Verified (laptop):** AETHER's lyrics tests came with the port (`LyricsCoreTest`: Hangul, TTML,
+  provider text and the chain, 20; `WrongSongTest`, 12), 72 tests in `core:lyrics` in all, and
+  `LatinLyricsTest` (4).
+- **Asked live from the laptop (2026-12-14)**, Podium's own classes, four songs (English, English by a
+  Korean group, Korean, Chinese): lrc.red, BetterLyrics and Unison timed the English songs word by
+  word; LyricsPlus every song word by word; LRCLIB and KuGou every song by the line; the chain kept a
+  word-timed answer each time, in 0.7–1.3 s. BiniLyrics answered every request with Cloudflare's
+  browser check (HTTP 307 to a script page), which Podium doesn't try to pass: it counts as a failed
+  answer and the others are kept.
+- **Seen on the phone (2026-12-14, Nothing Phone (3a), debug build):** invented Korean lines on the test
+  tones (`lyrics-demo --es podium.kind korean`, `lyrics-latin`) drawn in Latin letters, "줄을 잡고
+  달려가자" as "jureul japgo dallyeogaja" with the Korean beneath, and turning the setting off showed the
+  Korean again; an official music video showed "Videos play without lyrics". **Not checked on the
+  phone:** the libraries' answers there (consent is asked again after this build), the Continuous line
+  in Latin letters, Settings ▸ Lyrics libraries.

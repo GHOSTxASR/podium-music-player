@@ -16,6 +16,7 @@ import app.podium.sources.api.SearchResults
 import app.podium.sources.api.Shelf
 import app.podium.sources.api.ShelfPage
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -129,6 +130,22 @@ interface OnlineRepository {
 }
 
 /** What the ONLINE screens ask the player and the system to do. */
+/** How one of ONLINE's playlists stands with the account (D-115). */
+data class PlaylistSyncStatus(
+    /** The service's name, as its source gives it. */
+    val service: String,
+    val on: Boolean,
+    val syncing: Boolean,
+    /** Why the last sync didn't happen, for the listener; null when it did. */
+    val problem: String?,
+)
+
+/** What keeping one of the account's playlists here came to (D-115). */
+sealed interface SyncedHere {
+    data class Ok(val id: String, val name: String) : SyncedHere
+    data class Failed(val reason: String) : SyncedHere
+}
+
 interface OnlineActions {
     fun play(tracks: List<Track>, index: Int, label: String)
     fun shuffle(tracks: List<Track>, label: String)
@@ -146,6 +163,27 @@ interface OnlineActions {
 
     /** Share the song's page at its source (only offered when it has one). */
     fun share(track: Track)
+
+    /** Whether playlists can be brought in from files and links, and written out (D-114). */
+    val canTransferPlaylists: Boolean get() = false
+
+    /** Opens bringing playlists into ONLINE's own (D-114). */
+    fun importPlaylists() {}
+
+    /** Writes one of ONLINE's playlists out to a file the listener chooses (D-114). */
+    fun exportPlaylist(id: String, name: String) {}
+
+    /** ONLINE's playlist [id] kept in step with the signed-in account (D-115); null while it can't be (signed out). */
+    fun playlistSync(id: String): Flow<PlaylistSyncStatus?> = flowOf(null)
+
+    /** Turns keeping ONLINE's playlist [id] in step with the account on or off (D-115). */
+    fun setPlaylistSync(id: String, on: Boolean) {}
+
+    /** Whether the account's own playlists can be kept here too, in step (D-115): signed in. */
+    val canSyncPlaylists: Boolean get() = false
+
+    /** The account's own playlist [id] made one of ONLINE's, kept in step with it (D-115). */
+    suspend fun syncPlaylistHere(id: PlaylistId): SyncedHere = SyncedHere.Failed("Sign in to keep playlists in sync.")
 
     /** The song playing now, if it's an online one (radio "from what's playing"). */
     val nowPlaying: StateFlow<Track?>

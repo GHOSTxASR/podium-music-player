@@ -71,7 +71,7 @@ import app.podium.core.interaction.WheelContext
 import app.podium.core.interaction.rememberFocusListState
 import app.podium.core.interaction.rememberPodiumHaptics
 
-private enum class SettingsRow { Appearance, PodiumSpace, FullScreen, TitleBarBattery, NowPlayingLayout, HideNowPlayingTray, Keyboard, MusicFolders, OnlineSources, CustomSources, Autoplay, Recommendations, AvoidRepeats, Crossfade, Equalizer, SleepTimer, OnlineLyrics, LyricsCredit, Haptics, Clicks, StartupSound, SoftwareUpdate }
+private enum class SettingsRow { Appearance, PodiumSpace, FullScreen, TitleBarBattery, NowPlayingLayout, HideNowPlayingTray, Keyboard, MusicFolders, OnlineSources, CustomSources, Autoplay, Recommendations, AvoidRepeats, Crossfade, ReplayGain, BitPerfect, Equalizer, SleepTimer, OnlineLyrics, LyricsLibraries, Haptics, Clicks, StartupSound, SoftwareUpdate }
 
 /** Settings ▸ Software update (D-99): the version, a check now, and whether Podium checks by itself. */
 interface SoftwareUpdateSettings {
@@ -110,6 +110,9 @@ fun SettingsScreen(
     onCustomSources: () -> Unit = {},
     /** Settings ▸ Software update (D-99); null in a build that can't check. */
     softwareUpdate: SoftwareUpdateSettings? = null,
+    /** The lyrics libraries online lyrics ask (D-116), in the order their answers are preferred. */
+    lyricsLibraries: List<LyricsLibraryChoice> = emptyList(),
+    onLyricsLibraries: () -> Unit = {},
 ) {
     val appearance by repository.appearance.collectAsStateWithLifecycle()
     val startupSound by repository.startupSound.collectAsStateWithLifecycle()
@@ -119,6 +122,7 @@ fun SettingsScreen(
     val recommendationsOn by repository.onlineRecommendations.collectAsStateWithLifecycle()
     val avoidRepeatsOn by repository.avoidRepeats.collectAsStateWithLifecycle()
     val onlineLyricsOn by repository.onlineLyrics.collectAsStateWithLifecycle()
+    val lyricsLibrariesOff by repository.lyricsLibrariesOff.collectAsStateWithLifecycle()
     val podiumKeyboard by repository.podiumKeyboard.collectAsStateWithLifecycle()
     val hideNowPlayingTray by repository.hideNowPlayingTray.collectAsStateWithLifecycle()
     val nostalgicNowPlaying by repository.nostalgicNowPlaying.collectAsStateWithLifecycle()
@@ -152,6 +156,9 @@ fun SettingsScreen(
         (it != SettingsRow.OnlineSources || service != null) &&
             (it != SettingsRow.CustomSources || (service != null && customSources != null)) &&
             (it != SettingsRow.SleepTimer || sleepTimer != null) &&
+            (it != SettingsRow.LyricsLibraries || lyricsLibraries.isNotEmpty()) &&
+            // Android's bit-perfect output to a USB DAC came with Android 14 (D-113).
+            (it != SettingsRow.BitPerfect || android.os.Build.VERSION.SDK_INT >= 34) &&
             (it != SettingsRow.SoftwareUpdate || softwareUpdate != null)
     }
     val automaticUpdates by (softwareUpdate?.automatic ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
@@ -203,13 +210,26 @@ fun SettingsScreen(
                     },
                 ),
             )
+            // D-112: by the levels a song's own file carries; songs without them play as they are.
+            SettingsRow.ReplayGain -> overlay.show(
+                app.podium.core.designsystem.component.MenuSpec(
+                    if (effects.replayGain == app.podium.player.api.ReplayGainMode.OFF) "ReplayGain is off" else "ReplayGain: ${replayGainLabel(effects.replayGain).lowercase()}",
+                    app.podium.player.api.ReplayGainMode.entries.map { mode ->
+                        app.podium.core.designsystem.component.MenuAction(replayGainLabel(mode), note = replayGainNote(mode)) { repository.setReplayGain(mode) }
+                    },
+                ),
+            )
+            SettingsRow.BitPerfect -> {
+                haptics.toggle(on = !effects.bitPerfect)
+                repository.setBitPerfect(!effects.bitPerfect)
+            }
             SettingsRow.Equalizer -> onEqualizer()
             SettingsRow.SleepTimer -> onSleepTimer()
             SettingsRow.OnlineLyrics -> {
                 haptics.toggle(on = !onlineLyricsOn)
                 repository.setOnlineLyrics(!onlineLyricsOn)
             }
-            SettingsRow.LyricsCredit -> haptics.reject()
+            SettingsRow.LyricsLibraries -> onLyricsLibraries()
             // A profile (D-105); choosing one plays it, so it can be felt before going on. A phone without
             // full control of its motor plays its own haptics, as Podium always did: just on or off.
             SettingsRow.Haptics -> if (haptics.fullControl) {
@@ -309,11 +329,13 @@ fun SettingsScreen(
             SettingsRow.AvoidRepeats -> MenuRow("Avoid repeats", focused, value = if (avoidRepeatsOn) "On" else "Off", enabled = autoplayOn, showChevron = false)
             // Podium's own player (D-75 – D-77).
             SettingsRow.Crossfade -> MenuRow("Crossfade", focused, value = if (effects.crossfadeSeconds == 0) "Off" else "${effects.crossfadeSeconds} s", showChevron = false)
+            SettingsRow.ReplayGain -> MenuRow("ReplayGain", focused, value = replayGainLabel(effects.replayGain), showChevron = false)
+            SettingsRow.BitPerfect -> MenuRow("Bit-perfect to a USB DAC", focused, value = if (effects.bitPerfect) "On" else "Off", showChevron = false)
             SettingsRow.Equalizer -> MenuRow("Equaliser", focused, value = equalizerSummary(effects))
             SettingsRow.SleepTimer -> MenuRow("Sleep timer", focused, value = sleepSummary, showChevron = false)
             SettingsRow.OnlineLyrics -> MenuRow("Online lyrics", focused, value = if (onlineLyricsOn) "On" else "Off", showChevron = false)
-            // The lyrics service's credit (LYRICS_ARCHITECTURE.md §9): its community wrote the words.
-            SettingsRow.LyricsCredit -> MenuRow("Lyrics from LRCLIB, written by its community", focused, enabled = false, showChevron = false)
+            // Which libraries online lyrics ask (D-116); their communities' credit is on that page.
+            SettingsRow.LyricsLibraries -> MenuRow("Lyrics libraries", focused, value = lyricsLibrariesSummary(lyricsLibraries, lyricsLibrariesOff))
             SettingsRow.Haptics -> MenuRow(
                 "Haptics",
                 focused,
@@ -329,6 +351,19 @@ fun SettingsScreen(
 
 /** "2 seconds", "12 seconds". */
 internal fun crossfadeLabel(seconds: Int): String = if (seconds == 1) "1 second" else "$seconds seconds"
+
+internal fun replayGainLabel(mode: app.podium.player.api.ReplayGainMode): String = when (mode) {
+    app.podium.player.api.ReplayGainMode.OFF -> "Off"
+    app.podium.player.api.ReplayGainMode.TRACK -> "By song"
+    app.podium.player.api.ReplayGainMode.ALBUM -> "By album"
+}
+
+/** What each choice does, beside it; only songs whose files carry levels change (D-112). */
+internal fun replayGainNote(mode: app.podium.player.api.ReplayGainMode): String? = when (mode) {
+    app.podium.player.api.ReplayGainMode.OFF -> null
+    app.podium.player.api.ReplayGainMode.TRACK -> "Songs with levels, alike"
+    app.podium.player.api.ReplayGainMode.ALBUM -> "Albums kept as made"
+}
 
 /**
  * Finish picker. Turning the wheel tries each finish on the device itself; the center keeps it,

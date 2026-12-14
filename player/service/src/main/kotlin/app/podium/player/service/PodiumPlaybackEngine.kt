@@ -14,7 +14,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -32,6 +31,10 @@ import app.podium.player.api.QueueOrigin
 import app.podium.player.api.RecommendationRequest
 import app.podium.player.api.RepeatMode
 import app.podium.player.api.persistedShape
+import app.podium.player.service.audio.OutputRoute
+import app.podium.player.service.audio.ReplayGainProcessor
+import app.podium.player.service.audio.ReplayGainUtil
+import app.podium.player.service.audio.bitperfect.BitPerfectOutput
 import app.podium.sources.api.AuthState
 import app.podium.sources.api.HealthOutcome
 import app.podium.sources.api.NetworkPolicy
@@ -80,6 +83,8 @@ class PodiumPlaybackEngine(
     private val deps: PlaybackDependencies,
     /** Builds crossfade's second player (tests inject their own); by default like the first, without audio focus. */
     private val helperFactory: ((Context, MediaSource.Factory) -> ExoPlayer)? = null,
+    /** How long the player retries one song through a passing problem (D-111; tests shorten it). */
+    retryBudgetMs: Long = PodiumLoadErrorPolicy.TRANSIENT_BUDGET_MS,
     /** Builds the player around the engine's resolving media-source factory (tests inject their own). Last, for a trailing lambda. */
     playerFactory: ((Context, MediaSource.Factory) -> ExoPlayer)? = null,
 ) {
@@ -100,7 +105,6 @@ class PodiumPlaybackEngine(
     )
     private var autoplayJob: Job? = null
     private var positionJob: Job? = null
-    private var skipJob: Job? = null
 
     // Custom sources first (D-92). Declared before init too: the source watcher started there reads them.
 
@@ -130,8 +134,14 @@ class PodiumPlaybackEngine(
     var lastError: PodiumError? = null
         private set
 
+    /** Passing problems are retried by the player itself, buffering, so it stays awake (D-111). */
+    private val loadErrorPolicy = PodiumLoadErrorPolicy(budgetMillis = retryBudgetMs) { error, delayMs ->
+        scope.launch { onRetrying(error, delayMs) }
+    }
+
     private val mediaSourceFactory: MediaSource.Factory =
-        DefaultMediaSourceFactory(ResolvingDataSource.Factory(DefaultDataSource.Factory(context), QueueDataSpecResolver()))
+        DefaultMediaSourceFactory(ResolvingDataSource.Factory(StreamDataSourceFactory(context, deps.streamCache), QueueDataSpecResolver()))
+            .setLoadErrorHandlingPolicy(loadErrorPolicy)
 
     /** Settings ▸ Equaliser (D-76), in each player's own audio path. */
     private val equalizer = EqualizerProcessor()
@@ -142,10 +152,28 @@ class PodiumPlaybackEngine(
     private var helperSound: SoundEffectProcessor? = null
     private var helperMeter: AudioMeter? = null
 
+    /** Settings ▸ ReplayGain (D-112), in each player's path, after the listener's own sound. */
+    private val replayGain = ReplayGainProcessor().also { it.setMode(deps.effects.value.replayGain.mode) }
+    private var helperReplayGain: ReplayGainProcessor? = null
+
+    /** Where the music goes, and so whether a float track is real there (D-112); shared by both players. */
+    private val output = OutputRoute(context).also { it.start() }
+
+    /**
+     * Settings ▸ Bit-perfect to a USB DAC (D-113): only the song's own player asks for it; a DAC held
+     * bit-perfect has room for one stream, so crossfade stands down while one is there to take it.
+     */
+    private val bitPerfect = run {
+        BitPerfectOutput.enabled = { deps.effects.value.bitPerfect }
+        BitPerfectOutput.watch(context)
+        BitPerfectOutput.forContext(context)
+    }
+    private val appContext: Context = context.applicationContext ?: context
+
     val player: ExoPlayer = playerFactory?.invoke(context, mediaSourceFactory) ?: buildPlayer(context)
 
     private fun buildPlayer(context: Context): ExoPlayer {
-        return ExoPlayer.Builder(context, EffectsRenderersFactory(context, equalizer, sound, deps.audioMeter))
+        return ExoPlayer.Builder(context, EffectsRenderersFactory(context, equalizer, sound, replayGain, output, deps.audioMeter, bitPerfect))
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -170,6 +198,8 @@ class PodiumPlaybackEngine(
                 context,
                 EqualizerProcessor().also { eq -> eq.update(deps.effects.value.equalizer); helperEqualizer = eq },
                 SoundEffectProcessor().also { fx -> fx.update(deps.effects.value.sound); helperSound = fx },
+                ReplayGainProcessor().also { rg -> rg.setMode(deps.effects.value.replayGain.mode); helperReplayGain = rg },
+                output,
                 // Measured only while a carried copy is lined up with the song (D-96).
                 AudioMeter().also { helperMeter = it },
             ),
@@ -179,7 +209,9 @@ class PodiumPlaybackEngine(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ false,
             )
-            .build())
+            // It loads the next song over the network while the screen may be off, like the first (D-111).
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()).also { PlaybackDebug.attach("helper", it) }
 
     // The player's volume is the sleep timer's share times crossfade's (D-75, D-77); never the phone's volume.
     private var sleepShare = 1f
@@ -204,7 +236,7 @@ class PodiumPlaybackEngine(
             helper.volume = sleepShare * share
         },
         scope = scope,
-        blocked = { player.pauseAtEndOfMediaItems },
+        blocked = { player.pauseAtEndOfMediaItems || BitPerfectOutput.ready.value },
         onCarrying = { uid -> onCarrying(QueueUid(uid)) },
         onCarryEnded = ::onCarryEnded,
         soundAlignment = {
@@ -226,6 +258,7 @@ class PodiumPlaybackEngine(
     }
 
     init {
+        PlaybackDebug.attach("main", player)
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val uid = mediaItem?.mediaId?.let(::QueueUid) ?: return
@@ -244,15 +277,18 @@ class PodiumPlaybackEngine(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     consecutiveErrors = 0
-                    refreshedAfterError.clear()
+                    outageSongs = 0
                     reopened.clear()
-                    if (recovery != null) {
-                        recovery = null
-                        publishExtras()
-                    }
-                    if (lastError != null) {
-                        lastError = null
-                        publishExtras()
+                    // A skip's note stays up long enough to read, even when the next song is ready at once.
+                    val noteLeft = if (recovery == app.podium.player.api.Recovery.SKIPPING) skippedAt + SKIP_NOTE_MS - deps.clock.nowMillis() else 0L
+                    if (noteLeft > 0) {
+                        clearNoteJob?.cancel()
+                        clearNoteJob = scope.launch {
+                            delay(noteLeft)
+                            if (player.playbackState == Player.STATE_READY) clearProblem()
+                        }
+                    } else {
+                        clearProblem()
                     }
                 }
             }
@@ -280,6 +316,7 @@ class PodiumPlaybackEngine(
         saveQueueChanges()
         keepOnlineMusicGoing()
         forgetStreamsOfSourcesThatStop()
+        followNetwork()
         followEffects()
         followSleepTimer()
     }
@@ -293,6 +330,9 @@ class PodiumPlaybackEngine(
                 helperEqualizer?.update(effects.equalizer)
                 sound.update(effects.sound)
                 helperSound?.update(effects.sound)
+                replayGain.setMode(effects.replayGain.mode)
+                helperReplayGain?.setMode(effects.replayGain.mode)
+                BitPerfectOutput.refreshReady(appContext)
                 crossfader.seconds = effects.crossfadeSeconds
             }
         }
@@ -710,7 +750,8 @@ class PodiumPlaybackEngine(
     private fun startResolve(uid: QueueUid): Deferred<ResolveOutcome> {
         inFlight[uid]?.let { if (it.isActive) return it }
         val item = queue.item(uid)
-        if (item?.selection != null && item.selection!!.isUsableAt(deps.clock.nowMillis())) {
+        val refresh = uid in refreshing
+        if (!refresh && item?.selection != null && item.selection!!.isUsableAt(deps.clock.nowMillis())) {
             val reused = ResolveOutcome.Resolved(item.selection!!, reused = true, attempts = emptyList())
             considerUpgrade(uid, reused)
             return CompletableDeferred(reused)
@@ -718,13 +759,17 @@ class PodiumPlaybackEngine(
         val deferred = CompletableDeferred<ResolveOutcome>()
         inFlight[uid] = deferred
         scope.launch {
-            val outcome = runCatching { itemResolver.resolve(uid, Purpose.PLAYBACK) }
+            val started = deps.clock.nowMillis()
+            // A refused stream is asked for afresh from the source that served it, never another (D-18).
+            val outcome = runCatching { if (refresh) itemResolver.refreshPinned(uid) else itemResolver.resolve(uid, Purpose.PLAYBACK) }
                 .getOrElse { ResolveOutcome.Failed(app.podium.sources.api.HealthOutcome.UNKNOWN, it.message, emptyList()) }
             if (outcome is ResolveOutcome.Resolved) {
-                Log.d(TAG, "resolved $uid via ${outcome.selection.path} from ${outcome.selection.servedBy}")
+                if (refresh) refreshing.remove(uid)
+                Log.d(TAG, "${if (refresh) "refreshed" else "resolved"} $uid via ${outcome.selection.path} from ${outcome.selection.servedBy} in ${deps.clock.nowMillis() - started} ms")
                 // Before the loader waiting on this hears of it: its item may need rebuilding first.
                 matchStreamKind(uid, outcome.selection)
-                considerUpgrade(uid, outcome)
+                // A fresh stream for a song already playing changes nothing about where it comes from.
+                if (!refresh) considerUpgrade(uid, outcome)
             } else {
                 Log.w(TAG, "could not resolve $uid: $outcome")
             }
@@ -740,7 +785,7 @@ class PodiumPlaybackEngine(
      * resolution (started on the main thread) if needed. Never resolves on this thread itself.
      */
     internal fun resolveForLoader(uid: QueueUid): Selection {
-        queue.item(uid)?.selection?.takeIf { it.isUsableAt(deps.clock.nowMillis()) }?.let { return it }
+        if (uid !in refreshing) queue.item(uid)?.selection?.takeIf { it.isUsableAt(deps.clock.nowMillis()) }?.let { return it }
         val started = CompletableDeferred<Deferred<ResolveOutcome>>()
         scope.launch { started.complete(startResolve(uid)) }
         val outcome = runBlocking {
@@ -800,15 +845,19 @@ class PodiumPlaybackEngine(
             if (!NetworkPolicy.permits(target.media.uri)) {
                 throw PodiumResolveException(HealthOutcome.INVALID_MEDIA, "Refused an unencrypted stream off the listener's network")
             }
-            return dataSpec.withUri(Uri.parse(target.media.uri)).withAdditionalHeaders(target.media.headers)
+            return QueueMediaItems.streamSpec(dataSpec, target.media)
         }
     }
 
     // --- Errors ------------------------------------------------------------------------------------------
 
     /**
-     * Classify, record source health for the source that served the item, then skip after a short
-     * pause (SkipAfter). Three consecutive failures halt instead of skipping through the whole queue.
+     * A song failed for good (D-111): the player has already retried any passing problem for a while
+     * ([PodiumLoadErrorPolicy]). A refused stream is asked for afresh from the same source a few times;
+     * an item built for another kind of stream is rebuilt; otherwise the error is recorded for the
+     * source that served the song and the next song starts at once (the note says why for a moment).
+     * Three songs in a row that can't play stop the music; so do two in a row lost to an outage, and
+     * the note says what to do.
      */
     private fun handleError(error: PlaybackException) {
         // Not a failure: the item was built for another kind of stream than it resolved to (D-91).
@@ -825,65 +874,123 @@ class PodiumPlaybackEngine(
         }
         val current = queue.state.value.current
         val refused = PlaybackErrors.isRefusedStream(error) && current?.selection?.media != null
-        // A stream URL that's refused (expired after a long pause, revoked) is asked for afresh from
-        // the same source, once, and playback carries on where it was (D-18: same source, same copy).
-        if (refused && current != null && refreshedAfterError.add(current.uid)) {
+        // A stream URL that's refused (expired after a long pause, revoked, or asked for over another
+        // network) is asked for afresh from the same source, and playback carries on where it was
+        // (D-18: same source, same copy). The player asks, buffering, so it stays awake meanwhile.
+        if (refused && current != null && mayRefresh(current.uid)) {
+            Log.d(TAG, "${current.uid}'s stream was refused (${PlaybackErrors.describe(error)}); asking for a fresh one")
+            refreshing += current.uid
             recovery = app.podium.player.api.Recovery.REFRESHING_STREAM
             publishExtras()
-            refreshAndResume(current.uid, player.currentPosition)
+            player.prepare() // the loader asks for it; keeps the listener's play/pause intent and the position
             return
         }
+        current?.uid?.let { refreshing -= it }
         // A refused stream says nothing about the listener's account: it's this song, not a sign-in.
         val classified = if (refused) PodiumError.NotPlayable("stream refused") else PlaybackErrors.classify(error)
         lastError = classified
         val outcome = if (refused) HealthOutcome.INVALID_MEDIA else PlaybackErrors.healthOutcomeOf(classified)
-        current?.selection?.servedBy?.let { deps.health.record(it, outcome) }
-        consecutiveErrors++
-        publishExtras()
-        Log.w(TAG, "playback error on ${current?.uid}: $classified (${error.errorCodeName})")
-        skipJob?.cancel()
-        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS || !player.hasNextMediaItem()) {
+        current?.selection?.servedBy?.let { deps.health.record(it, outcome, PlaybackErrors.retryAfterMillis(error)) }
+        Log.w(TAG, "playback error on ${current?.uid} (served by ${current?.selection?.servedBy?.value}): $classified, ${PlaybackErrors.describe(error)}")
+        clearNoteJob?.cancel()
+        // A passing problem was retried for a while already. Another song may do better, once; after
+        // that it's the connection, not the songs, and skipping through the queue wouldn't help.
+        val transient = PlaybackErrors.isTransient(error)
+        val outage = transient && (++outageSongs >= MAX_OUTAGE_SONGS || !player.hasNextMediaItem())
+        val tooMany = !transient && ++consecutiveErrors >= MAX_CONSECUTIVE_ERRORS
+        if (outage || tooMany || !player.hasNextMediaItem()) {
             recovery = null
+            if (outage) {
+                // Paused, so play is the way back (the note says so); the song stays where it was.
+                player.playWhenReady = false
+                outageSongs = 0
+            }
             publishExtras()
             return
         }
+        // The next song starts now, not after the note: a player waiting in error holds no wake lock,
+        // and with the screen off nothing would be left awake to start it (D-111).
         recovery = app.podium.player.api.Recovery.SKIPPING
+        skippedAt = deps.clock.nowMillis()
         publishExtras()
-        skipJob = scope.launch {
-            delay(SKIP_AFTER_MS)
-            recovery = null
-            player.seekToNextMediaItem()
-            player.prepare()
-            player.playWhenReady = true
+        player.seekToNextMediaItem()
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    /**
+     * The player is retrying the current song through a passing problem (D-111): Now Playing says
+     * so while nothing plays (music still playing from what's buffered needs no note).
+     */
+    private fun onRetrying(error: Throwable, delayMs: Long) {
+        Log.d(TAG, "retrying in $delayMs ms: ${error.javaClass.simpleName} ${PlaybackErrors.responseCodeOf(error) ?: ""}")
+        if (player.playbackState != Player.STATE_BUFFERING) return
+        if (recovery == null || recovery == app.podium.player.api.Recovery.SKIPPING) {
+            recovery = app.podium.player.api.Recovery.RECONNECTING
+            publishExtras()
         }
     }
 
-    /** Items whose refused stream was asked for afresh; cleared once playback is going again. */
-    private val refreshedAfterError = HashSet<QueueUid>()
+    /** The problem's over: nothing to say any more. */
+    private fun clearProblem() {
+        if (recovery == null && lastError == null) return
+        recovery = null
+        lastError = null
+        publishExtras()
+    }
+
+    /**
+     * Whether [uid]'s refused stream may be asked for afresh now: [MAX_REFRESHES] times within
+     * [REFRESH_WINDOW_MS] at most, so a source that keeps handing over streams that don't work is
+     * given up on rather than asked forever.
+     */
+    private fun mayRefresh(uid: QueueUid): Boolean {
+        val now = deps.clock.nowMillis()
+        val times = refreshTimes.getOrPut(uid) { ArrayDeque() }
+        while (times.isNotEmpty() && now - times.first() > REFRESH_WINDOW_MS) times.removeFirst()
+        if (times.size >= MAX_REFRESHES) return false
+        times.addLast(now)
+        return true
+    }
+
+    /**
+     * The phone moved to another network (D-111). Streams asked for over the last one can be refused
+     * over this one: queued songs ask afresh before they play (the song playing is asked afresh if its
+     * stream is refused). A song waiting to retry tries again now rather than at its next turn.
+     */
+    private fun followNetwork() {
+        scope.launch {
+            deps.networkChanges.collect {
+                val state = queue.state.value
+                state.items
+                    .filter { it.uid != state.current?.uid && it.selection?.media?.uri?.startsWith("http") == true }
+                    .forEach { queue.unpin(it.uid) }
+                Log.d(TAG, "the network changed; recovery: $recovery")
+                if (recovery == app.podium.player.api.Recovery.RECONNECTING && player.playbackState == Player.STATE_BUFFERING) {
+                    player.seekTo(player.currentMediaItemIndex, player.currentPosition)
+                }
+            }
+        }
+    }
+
+    /** When each song's refused stream was asked for afresh, by song (never cleared by playing: [mayRefresh]). */
+    private val refreshTimes = HashMap<QueueUid, ArrayDeque<Long>>()
+
+    /** Songs whose next stream is to be asked for afresh from the source that served them (read on the loader thread). */
+    private val refreshing: MutableSet<QueueUid> = ConcurrentHashMap.newKeySet()
 
     /** How often each item was rebuilt for another kind of stream (D-91); cleared once playback is going again. */
     private val reopened = HashMap<QueueUid, Int>()
 
+    /** Songs in a row lost to a passing problem the player couldn't wait out (D-111). */
+    private var outageSongs = 0
+
+    /** When the last skip happened, for how long its note stays up. */
+    private var skippedAt = 0L
+    private var clearNoteJob: Job? = null
+
     /** What the engine is doing about the current song's problem, for the session (and Now Playing). */
     private var recovery: app.podium.player.api.Recovery? = null
-
-    private fun refreshAndResume(uid: QueueUid, positionMs: Long) {
-        scope.launch {
-            val outcome = runCatching { itemResolver.refreshPinned(uid) }
-                .getOrElse { ResolveOutcome.Failed(HealthOutcome.UNKNOWN, it.javaClass.simpleName, emptyList()) }
-            if (queue.state.value.current?.uid != uid) return@launch // the listener moved on meanwhile
-            if (outcome is ResolveOutcome.Resolved) {
-                Log.d(TAG, "a fresh stream for $uid after the last was refused; resuming at ${positionMs}ms")
-                player.seekTo(player.currentMediaItemIndex, positionMs)
-                player.prepare() // keeps the listener's play/pause intent
-            } else {
-                Log.w(TAG, "no fresh stream for $uid: $outcome")
-                player.playerError?.let(::handleError) ?: handleError(
-                    PlaybackException("stream refused", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS),
-                )
-            }
-        }
-    }
 
     // --- Session extras: who serves the current item, and how ----------------------------------------
 
@@ -929,6 +1036,7 @@ class PodiumPlaybackEngine(
         }
         scope.cancel()
         crossfader.release()
+        output.stop()
         player.release()
     }
 
@@ -936,8 +1044,18 @@ class PodiumPlaybackEngine(
         private const val TAG = "PodiumEngine"
         /** Longer than any source's own resolve budget (PlaybackFacet.resolveTimeoutMillis), so the source decides. */
         private const val RESOLVE_TIMEOUT_MS = 25_000L
-        private const val SKIP_AFTER_MS = 1_500L
+        /** How long a skip's note stays up at least, so it can be read. */
+        private const val SKIP_NOTE_MS = 1_500L
+
+        /** Songs in a row that can't play before the music stops. */
         private const val MAX_CONSECUTIVE_ERRORS = 3
+
+        /** Songs in a row lost to an outage before the music pauses (D-111): the first may be the song's fault. */
+        private const val MAX_OUTAGE_SONGS = 2
+
+        /** Fresh streams for one song within [REFRESH_WINDOW_MS] (D-111). */
+        private const val MAX_REFRESHES = 3
+        private const val REFRESH_WINDOW_MS = 3 * 60_000L
 
         /** Rebuilds of one item for another kind of stream before its error counts (D-91). */
         private const val MAX_REOPENS = 2
@@ -966,3 +1084,11 @@ class PodiumPlaybackEngine(
 object BuildConfigFlags {
     @Volatile var checkMirror: Boolean = true
 }
+
+/** The listener's ReplayGain setting, as Gramophone's processor takes it (D-112). */
+private val app.podium.player.api.ReplayGainMode.mode: ReplayGainUtil.Mode
+    get() = when (this) {
+        app.podium.player.api.ReplayGainMode.OFF -> ReplayGainUtil.Mode.None
+        app.podium.player.api.ReplayGainMode.TRACK -> ReplayGainUtil.Mode.Track
+        app.podium.player.api.ReplayGainMode.ALBUM -> ReplayGainUtil.Mode.Album
+    }

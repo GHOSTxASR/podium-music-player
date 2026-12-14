@@ -793,6 +793,7 @@ private fun statusNote(p: NowPlayingParts, includeEnvironment: Boolean): Pair<St
         remote != null && owner != null -> remoteNote(remote, owner)
         // While the player deals with a problem it says what it's doing, not only what went wrong.
         recovery == Recovery.REFRESHING_STREAM -> "The stream dropped. Getting it again…"
+        recovery == Recovery.RECONNECTING -> "Can't reach the music source. Trying again…"
         status is PlaybackStatus.Error && recovery == Recovery.SKIPPING -> skippingCopy(status.error)
         status is PlaybackStatus.Error -> errorCopy(status.error)
         p.mode == WheelMode.Scrub -> "Scrubbing. Turn faster to cover more."
@@ -984,7 +985,7 @@ internal fun remoteNote(remote: RemoteStatus, owner: String): String = when {
 /** An error, and that the next song is on its way. */
 internal fun skippingCopy(error: PodiumError): String = when (error) {
     is PodiumError.Network, PodiumError.Offline -> "Can't reach the music source. Skipping to the next song."
-    is PodiumError.RateLimited, is PodiumError.Server -> "The music source isn't answering right now. Skipping to the next song."
+    is PodiumError.RateLimited, is PodiumError.Server -> "The music source didn't answer for this song. Skipping to the next one."
     is PodiumError.NotFound -> "This song isn't available right now. Skipping to the next one."
     else -> "This song can't play right now. Skipping to the next one."
 }
@@ -994,10 +995,11 @@ internal fun errorCopy(error: PodiumError): String = when (error) {
     is PodiumError.AuthExpired -> "Your sign-in expired. Sign in again from Settings."
     is PodiumError.InvalidMedia, is PodiumError.UnsupportedFormat -> "This song can't be played. Skipping to the next one."
     is PodiumError.NotFound -> "This song isn't available right now. Skipping to the next one."
-    is PodiumError.Network, PodiumError.Offline -> "Can't reach the music source. Check your connection."
+    // The player tried for a few minutes before saying so (D-111), and paused: play tries again.
+    is PodiumError.Network, PodiumError.Offline -> "Can't reach the music source. Check your connection, then press play."
     is PodiumError.AuthRequired -> "Sign in to this source again to keep listening."
     is PodiumError.PermissionRequired -> "Allow music access from Home to play this song."
-    is PodiumError.RateLimited -> "The music source is busy. Try again in a few minutes."
-    is PodiumError.Server -> "The music source isn't answering right now. Try again in a moment."
+    is PodiumError.RateLimited -> "The music source is busy. Wait a minute, then press play."
+    is PodiumError.Server -> "The music source isn't answering. Wait a minute, then press play."
     else -> "Something went wrong playing this song."
 }

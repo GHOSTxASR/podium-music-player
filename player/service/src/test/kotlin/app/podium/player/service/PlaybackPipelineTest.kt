@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Looper
 import androidx.media3.common.Player
 import androidx.media3.test.utils.TestExoPlayerBuilder
+import androidx.media3.test.utils.robolectric.RobolectricUtil
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -143,12 +144,16 @@ class PlaybackPipelineTest {
 
     @Test
     fun `broken media is reported and skipped`() {
+        // What the session hears: the problem and that the next song is coming (the engine skips at
+        // once, D-111, so the player's own error is gone by the time a helper could look).
+        val reported = mutableListOf<Pair<String?, String?>>()
+        engine.onExtrasChanged = { reported += it.getString(PodiumExtras.LAST_ERROR) to it.getString(PodiumExtras.RECOVERY) }
         play("Broken Tape", "Tuning Fork")
-        TestPlayerRunHelper.run(engine.player).untilPlayerError()
-        assertNotNull(engine.lastError)
 
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
-        TestPlayerRunHelper.run(engine.player).untilState(Player.STATE_READY)
+        RobolectricUtil.runMainLooperUntil {
+            engine.queue.state.value.current?.track?.title == "Tuning Fork" && engine.player.playbackState == Player.STATE_READY
+        }
+        assertTrue(reported.any { (error, recovery) -> error != null && recovery == "SKIPPING" }, "reported, and said to skip: $reported")
         assertEquals("Tuning Fork", engine.queue.state.value.current?.track?.title)
         assertTrue(health.canAttempt(primary.descriptor.id), "bad media is per item, the source stays usable")
     }

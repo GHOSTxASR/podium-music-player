@@ -58,6 +58,19 @@ interface PlaybackDependencies {
     /** The listener's custom sources (D-91), the same ones the [resolver] asks: for their names and whether they serve. */
     val streamProviders: StreamProviders get() = StreamProviders.None
 
+    /**
+     * The stream cache (D-111, [StreamCache]): one per process, so the app keeps it. Without one
+     * (tests), nothing is cached.
+     */
+    val streamCache: androidx.media3.datasource.cache.Cache? get() = null
+
+    /**
+     * Each time the phone's network changes (Wi-Fi to mobile data, say; D-111, [NetworkChanges]):
+     * stream addresses asked for over the last one may not work over this one, and a song waiting to
+     * retry can try now. Never, by default.
+     */
+    val networkChanges: kotlinx.coroutines.flow.Flow<Unit> get() = kotlinx.coroutines.flow.emptyFlow()
+
     /** Songs played since a time (for avoid-repeats), from ONLINE history. */
     suspend fun playedSince(sinceMillis: Long): Set<TrackId> = emptySet()
 

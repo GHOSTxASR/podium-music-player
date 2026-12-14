@@ -19,9 +19,9 @@ android {
     defaultConfig {
         // Provisional: the product name is pending trademark clearance (docs/repository-audit.md §5).
         applicationId = "app.podium"
-        // A device test of the updater (D-99) builds a "newer" copy: -Ppodium.versionCode=7 -Ppodium.versionName=0.1.5.1
-        versionCode = providers.gradleProperty("podium.versionCode").orNull?.toInt() ?: 7
-        versionName = providers.gradleProperty("podium.versionName").orNull ?: "0.1.5.1"
+        // A device test of the updater (D-99) builds a "newer" copy: -Ppodium.versionCode=9 -Ppodium.versionName=2.0.1
+        versionCode = providers.gradleProperty("podium.versionCode").orNull?.toInt() ?: 8
+        versionName = providers.gradleProperty("podium.versionName").orNull ?: "2.0.0"
     }
     buildFeatures {
         buildConfig = true
@@ -84,6 +84,7 @@ dependencies {
     implementation(project(":core:interaction"))
     implementation(project(":core:database"))
     implementation(project(":core:lyrics"))
+    implementation(project(":core:transfer"))
     implementation(project(":sources:api"))
     implementation(project(":sources:local"))
     implementation(project(":player:api"))

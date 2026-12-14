@@ -10,7 +10,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.IOException
 import java.net.URLEncoder
@@ -84,6 +86,22 @@ internal class YouTubeMusicClient(
         }
 
     suspend fun accountMenu(): Outcome<JsonObject> = call("account/account_menu", null) {}
+
+    /** A new playlist in the signed-in account, as YouTube Music's own page makes one (D-115). */
+    suspend fun createPlaylist(title: String, privacy: String, videoIds: List<String>): Outcome<JsonObject> =
+        call("playlist/create", null) {
+            put("title", title)
+            put("description", "")
+            put("privacyStatus", privacy)
+            if (videoIds.isNotEmpty()) putJsonArray("videoIds") { videoIds.forEach { add(it) } }
+        }
+
+    /** Changes to one of the account's playlists ([playlistId] without "VL"), as the page's editor sends them (D-115). */
+    suspend fun editPlaylist(playlistId: String, actions: List<JsonObject>): Outcome<JsonObject> =
+        call("browse/edit_playlist", null) {
+            put("playlistId", playlistId)
+            putJsonArray("actions") { actions.forEach { add(it) } }
+        }
 
     /** The account's channels, as the channel switcher lists them (D-86). Asked as the account itself. */
     suspend fun accountsList(): Outcome<JsonObject> = call("account/accounts_list", null, asChannel = false) {

@@ -45,19 +45,26 @@ private sealed interface PlaylistsRow {
 
     data object New : PlaylistsRow { override val key = PlaylistKeys.NEW }
 
+    /** Bringing playlists in from a file or a link (D-114). */
+    data object Import : PlaylistsRow { override val key = PlaylistKeys.IMPORT }
+
     /** Where the playlists will be, while there are none (not focusable). */
     data object Hint : PlaylistsRow { override val key = "hint" }
 
     data class One(val playlist: LibraryPlaylist) : PlaylistsRow { override val key = playlist.id }
 }
 
-/** Music ▸ Playlists (D-106): New playlist, then the listener's playlists, the latest changed first. */
+/**
+ * Music ▸ Playlists (D-106): New playlist, Import a playlist when the app offers it (D-114), then the
+ * listener's playlists, the latest changed first.
+ */
 @Composable
-fun PlaylistsScreen(repository: PlaylistRepository, onOpen: (LibraryPlaylist) -> Unit, onNew: () -> Unit) {
+fun PlaylistsScreen(repository: PlaylistRepository, onOpen: (LibraryPlaylist) -> Unit, onNew: () -> Unit, onImport: (() -> Unit)? = null) {
     val playlists by repository.playlists.collectAsStateWithLifecycle()
     val rows = remember(playlists) {
         buildList {
             add(PlaylistsRow.New)
+            if (onImport != null) add(PlaylistsRow.Import)
             playlists.orEmpty().forEach { add(PlaylistsRow.One(it)) }
             if (playlists?.isEmpty() == true) add(PlaylistsRow.Hint)
         }
@@ -69,6 +76,7 @@ fun PlaylistsScreen(repository: PlaylistRepository, onOpen: (LibraryPlaylist) ->
                 PendingPlaylistSongs.songs = emptyList()
                 onNew()
             }
+            PlaylistsRow.Import -> onImport?.invoke()
             is PlaylistsRow.One -> onOpen(row.playlist)
             PlaylistsRow.Hint, null -> Unit
         }
@@ -90,13 +98,17 @@ fun PlaylistsScreen(repository: PlaylistRepository, onOpen: (LibraryPlaylist) ->
     ) { row, _, focused ->
         when (row) {
             PlaylistsRow.New -> MenuRow("New playlist", focused, leading = PodiumSymbol.Queue)
+            PlaylistsRow.Import -> MenuRow("Import a playlist", focused)
             is PlaylistsRow.One -> TrackRow(
                 row.playlist.name,
                 if (row.playlist.trackCount == 0) "No songs yet" else songCount(row.playlist.trackCount),
                 focused,
                 row.playlist.covers.firstOrNull(),
             )
-            PlaylistsRow.Hint -> SectionHeader("Make one here, or hold Center on any song and choose Add to playlist.")
+            PlaylistsRow.Hint -> SectionHeader(
+                if (onImport != null) "Make one here, import one, or hold Center on any song and choose Add to playlist."
+                else "Make one here, or hold Center on any song and choose Add to playlist.",
+            )
         }
     }
 }
@@ -109,6 +121,7 @@ private sealed interface PlaylistRow {
     data object Shuffle : PlaylistRow { override val key = "shuffle" }
     data object AddSongs : PlaylistRow { override val key = PlaylistKeys.ADD_SONGS }
     data object Rename : PlaylistRow { override val key = PlaylistKeys.RENAME }
+    data object Export : PlaylistRow { override val key = "export" }
     data object Delete : PlaylistRow { override val key = "delete" }
 
     data class Song(val entry: LibraryPlaylistEntry, val index: Int) : PlaylistRow { override val key = "entry:${entry.entryId}" }
@@ -119,6 +132,7 @@ object PlaylistKeys {
     const val NEW = "new"
     const val ADD_SONGS = "add-songs"
     const val RENAME = "rename"
+    const val IMPORT = "import"
 }
 
 /**
@@ -138,6 +152,8 @@ fun PlaylistScreen(
     onAddSongs: () -> Unit,
     onRename: (currentName: String) -> Unit,
     onDeleted: () -> Unit,
+    /** Writes the playlist out to a file (D-114), when the app offers it. */
+    onExport: ((name: String) -> Unit)? = null,
 ) {
     val loaded = rememberLoaded(repository, playlistId) { repository.playlist(playlistId) }
     val detail = loaded?.value
@@ -165,6 +181,7 @@ fun PlaylistScreen(
         }
         add(PlaylistRow.AddSongs)
         add(PlaylistRow.Rename)
+        if (onExport != null && entries.isNotEmpty()) add(PlaylistRow.Export)
         add(PlaylistRow.Delete)
         entries.forEachIndexed { i, e -> add(PlaylistRow.Song(e, i)) }
     }
@@ -184,6 +201,7 @@ fun PlaylistScreen(
             PlaylistRow.Shuffle -> onShuffle(tracks, title)
             PlaylistRow.AddSongs -> onAddSongs()
             PlaylistRow.Rename -> onRename(title)
+            PlaylistRow.Export -> onExport?.invoke(title)
             PlaylistRow.Delete -> overlay.show(
                 MenuSpec(
                     "Delete “$title”?",
@@ -300,6 +318,7 @@ fun PlaylistScreen(
             PlaylistRow.Shuffle -> MenuRow("Shuffle", focused, leading = PodiumSymbol.Shuffle, showChevron = false)
             PlaylistRow.AddSongs -> MenuRow("Add songs", focused)
             PlaylistRow.Rename -> MenuRow("Rename", focused)
+            PlaylistRow.Export -> MenuRow("Export playlist", focused, showChevron = false)
             PlaylistRow.Delete -> MenuRow("Delete playlist", focused, showChevron = false)
             is PlaylistRow.Song -> TrackRow(
                 title = row.entry.track.title,

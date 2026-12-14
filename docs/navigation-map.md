@@ -51,13 +51,18 @@ Only rows the online sources support are shown (Search needs SEARCH, Home/Explor
 ```
 Music ▸ Playlists (after Favorites)
 ├── New playlist ─► name ─► the new playlist (focus on Add songs)
-└── playlist ─► Play, Shuffle, Add songs, Rename, Delete playlist, songs
+├── Import a playlist (D-114) ─► From a file (the system's picker) | From a Spotify link ─► the link
+│                                 ─► progress (Stop) ─► what came in: each playlist to open, Done, then what wasn't found
+└── playlist ─► Play, Shuffle, Add songs, Rename, Export playlist (D-114: M3U or CSV, then the system's picker), Delete playlist, songs
                  (hold Center on a song: Move · Remove from playlist · Play next · Add to Up Next · Add to playlist)
 Add songs ─► every song, A to Z (Center adds; on a song already there, takes its latest addition back)
 ```
+Online ▸ Playlists has the same **Import a playlist** after New playlist, and each of its playlists **Export playlist** (D-114) and, while an account is signed in, **Sync with <service>** (D-115: On or Off; the header says how it stands: in sync, syncing, or what's wrong). An account playlist of the listener's own has **Keep in sync on this phone** after Add all to a playlist (D-115), which opens the new online playlist. In Online ▸ Playlists: `Dest.ImportPlaylists(target)` and `Dest.ImportLink(target)`, where the target says whose playlists the songs go into. An import into Music ▸ Playlists finds songs only on the phone; one into Online's, only in the online catalogue (D-34).
 Every song menu of the library (Songs, an album, Favorites, a playlist) and Now Playing's More, for the library's songs, offer **Add to playlist**: New playlist (named, then back where you were) or one of the playlists. An album's song menu adds **Add album to playlist**.
 
 **Settings ▸ Software update (D-99):** the last row, valued with Podium's version. It opens a menu: Check now, and (release builds) Automatic checks On/Off. The update notice itself is an overlay over whatever screen is up, not a destination.
+
+**Settings ▸ Lyrics libraries (D-116):** `Dest.LyricsLibraries`, the row after Online lyrics, valued "All on" / "n of m on" / "All off". The page lists the libraries online lyrics ask, in the order their answers are preferred; Center turns one on or off. Its last row is their credit ("Lyrics are written by each library's community"). Lyrics in Latin letters is a row of Settings ▸ Appearance ▸ Virtual display.
 
 **Settings ▸ Online sources (D-35):** `Dest.OnlineSources`. It's a row in Settings, shown only when the build registers online sources, valued "On" / "Off" / "n of m on". The page lists each online source: Center turns it on or off, and with more than one source, holding Center moves it up or down. When every online source is off, Home hides Online.
 

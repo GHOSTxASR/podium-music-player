@@ -37,7 +37,8 @@ Right after an install there's no profile yet, so `-m speed-profile` only verifi
 No product flavors in v1. (If the user later chooses F-Droid + Play, a `foss`/`play` split would only differ in nothing, since Podium has no proprietary SDKs — a deliberate advantage.)
 
 ## 4. Versioning
-SemVer `versionName` (`0.x` until v1.0); `versionCode` = `major*1_000_000 + minor*1_000 + patch` (monotonic), CI-overridable. Changelog per release in `CHANGELOG.md` (Keep a Changelog format).
+SemVer `versionName`; `versionCode` goes up by one with every release (0.1.5.1 was 7, 2.0.0 is 8: the
+updater refuses one that doesn't), CI-overridable. 0.1.x led to 2.0.0, the overhaul of December 2026. Changelog per release in `CHANGELOG.md` (Keep a Changelog format).
 
 ## 5. Signing
 - **As implemented (D-69):** a PKCS12 release keystore (RSA 4096, alias `podium`, valid 10,000 days)

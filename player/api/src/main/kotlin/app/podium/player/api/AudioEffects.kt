@@ -10,11 +10,33 @@ data class AudioEffects(
     val crossfadeSeconds: Int = 0,
     /** Where the music seems to be (D-89), after the equaliser; works with it on or off. */
     val sound: SoundEffect = SoundEffect.NONE,
+    /** Each song brought to one loudness by the levels its own file carries (D-112). */
+    val replayGain: ReplayGainMode = ReplayGainMode.OFF,
+    /**
+     * A lossless song a USB DAC can take as it is goes to it untouched, at its own rate and depth, past
+     * the equaliser, the effect and ReplayGain (D-113; Android 14 and later). Crossfade stands down
+     * while a DAC is there to take it.
+     */
+    val bitPerfect: Boolean = false,
 ) {
     companion object {
         /** The crossfade lengths offered, in seconds (0 is off). */
         val CROSSFADE_CHOICES = listOf(0, 2, 4, 6, 8, 12)
     }
+}
+
+/**
+ * ReplayGain (D-112): how a song's own levels (ReplayGain or R128 tags, Apple's Sound Check) bring it to
+ * one loudness, never louder than its own peaks allow. Songs without them play as they are.
+ */
+enum class ReplayGainMode {
+    OFF,
+
+    /** Every song at the same loudness. */
+    TRACK,
+
+    /** Every album at the same loudness: an album's quiet songs stay quiet (songs without an album level go by their own). */
+    ALBUM,
 }
 
 /**

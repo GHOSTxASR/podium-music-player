@@ -67,7 +67,7 @@ Measured wins when present. If reported and measured disagree (e.g., server says
 `OutputMonitor` reports:
 - Routed device type (`AudioDeviceInfo`): speaker, wired, USB, Bluetooth A2DP/LE, HDMI, cast.
 - System mixer rate: `AudioManager.getProperty(PROPERTY_OUTPUT_SAMPLE_RATE)` (typically 48 kHz).
-- Bit-perfect: on API 34+ with a USB device supporting `MIXER_BEHAVIOR_BIT_PERFECT` and the user's opt-in → Podium sets preferred mixer attributes to match the stream; status "Bit-perfect".
+- Bit-perfect (**built, D-113**): on API 34+ with a USB device supporting `MIXER_BEHAVIOR_BIT_PERFECT` and the listener's opt-in (Settings ▸ Bit-perfect to a USB DAC) → a lossless song the DAC takes as it is goes through Android's bit-perfect mixer at its own rate and depth (`audio/bitperfect/`, BitChord's, by way of AETHER). Nothing on screen says so yet.
 - Bluetooth codec: **not exposed to apps** → shown as "Bluetooth (codec chosen by your phone)". Never guessed.
 
 ### 5.3 Signal Path sheet (Now Playing ▸ quality label)
@@ -101,10 +101,22 @@ Copy uses sentence case and no all-caps.
 ### 5.4 The label on Now Playing
 Short, natural-case, one line: `FLAC 24-bit/96 kHz`, `ALAC 16-bit/44.1 kHz`, `AAC 256 kbps`, `Opus 160 kbps`, `MP3 320 kbps`. If unknown: no label (never a guess). Tapping opens the sheet.
 
-## 6. High-resolution playback
-- `DefaultRenderersFactory.setEnableAudioFloatOutput(true)` when the item's measured bit depth > 16, so 24-bit sources aren't truncated before the mixer.
-- Sample rate is never converted by Podium; Android's mixer resamples unless bit-perfect is active (and Podium says so).
-- Offload (`AudioOffloadPreferences`) enabled for long lossy content when the screen is off (battery), disabled when bit-perfect is active or ReplayGain/crossfade require PCM processing.
+## 6. High-resolution playback (D-112)
+- **The sound path** (`player/service/.../audio/`, BitChord's, by way of AETHER): `PrecisionAudioSink`
+  takes every decoded PCM format (16-, 24-, 32-bit, float) into float blocks before Media3's sink sees
+  it, runs `DspChain` on them (equaliser, sound effect, ReplayGain, meter) and hands Media3's sink
+  float where the route really takes it, 16-bit where it doesn't. Media3's own sink would leave its
+  processors out whenever it output float; this way they run on hi-res audio too, and with all of
+  them idle a 16-bit song leaves sample for sample as it came.
+- **Float only where it's real** (`OutputRoute`, `AudioOutputPolicy`): never on the phone's own
+  speaker (some phones distort a float track there); elsewhere when Android offers a direct float path
+  at the song's rate or the device says it takes float.
+- **FLAC** is decoded in software, Android's own decoder first, never Samsung's (`flacSafeCodecs`),
+  which garbles FLAC when asked for float.
+- **Speed** is the AudioTrack's own (crossfade's catching up, D-77, works on a float route too); the
+  AudioTrack's buffer is sized for 1.5x.
+- Sample rate is never converted by Podium; Android's mixer resamples unless bit-perfect is active (D-113).
+- Offload isn't used.
 
 ## 7. Volume
 - Wheel rotation in Now Playing → `VolumeController.step(+/−)` → `AudioManager.adjustStreamVolume(STREAM_MUSIC, ADJUST_RAISE/LOWER, 0)` (no system panel). Detents per step = `ceil(30 / steps)` so a full sweep ≈ 1.25 rotations regardless of 15- or 150-step devices.
@@ -115,7 +127,7 @@ Short, natural-case, one line: `FLAC 24-bit/96 kHz`, `ALAC 16-bit/44.1 kHz`, `AA
 ## 8. Optional processing (P1–P2)
 | Feature | Approach | Notes |
 |---|---|---|
-| ReplayGain | `AudioProcessor` applying track/album gain from tags/Subsonic `replayGain`; pre-amp; clip prevention | Disabled when bit-perfect |
+| ReplayGain | **Built (D-112).** Settings ▸ ReplayGain: off, by song, by album. Gramophone's `ReplayGainUtil` (via AETHER) reads ReplayGain and R128 tags, iTunes' Sound Check, ID3's RVA2 and RVAD from the song's own file; `ReplayGainProcessor` applies the gain in the sound path, after the equaliser and the effect | Never above the song's own peaks; never more than +15 dB; songs without levels (YouTube Music's too) play as they are; not on the bit-perfect path (D-113) |
 | Crossfade | **Built (D-77).** Settings ▸ Crossfade: off, 2, 4, 6, 8 or 12 s. The engine's one player keeps the queue and the session; a silent second player (`Crossfader`) carries only the outgoing song's last seconds: levelled with the first (by playing a little slower or faster while silent), swapped in unheard, faded out on an equal-power curve while the next song fades in from its start | Never for an album's next track (gapless), repeat-one, songs under 3× the overlap, or when the sleep timer ends with the song; any pause, skip or seek ends it at once |
 | Equalizer | **Built (D-76).** Settings ▸ Equaliser: ten peaking filters an octave apart (31 Hz to 16 kHz, ±12 dB), presets or custom, as an `AudioProcessor` (`EqualizerProcessor`) in the player's own audio path, the same on every phone | Off or flat it passes audio through sample for sample; a boost lowers everything first by the curve's peak, so it never clips; changes are heard at once |
 | Sound effect | **Built (D-89).** Settings ▸ Equaliser ▸ Effect: None, Car stereo, 3D hall or 8D, one at a time, with the equaliser on or off. `SoundEffectProcessor`, after the equaliser in each player's audio path. Car: low shelf +7 dB at 85 Hz, +2 dB at 2.5 kHz, high shelf −4 dB at 9 kHz, a narrower image, five early reflections 2.3–9.8 ms. 3D hall: a stereo reverb (Freeverb's public-domain tuning, large room, 25 ms pre-delay) around a slightly wider dry sound. 8D: the music circles the head every 8 s (equal-power level, up to 0.45 ms between the ears, the head's shadow on the far ear), with a small room | None passes audio through bit for bit; a change crossfades over 60 ms; a soft limit above 0.8 of full scale keeps it from clipping; stereo 16-bit and float (mono passes untouched) |

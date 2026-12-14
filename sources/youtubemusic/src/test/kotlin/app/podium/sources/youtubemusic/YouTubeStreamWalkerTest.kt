@@ -359,7 +359,8 @@ class YouTubeStreamWalkerTest {
         PlayerIdentities.ALL.forEach { app -> script.players[app.key] = { HttpResponse(200, unavailable("LOGIN_REQUIRED", "Sign in to confirm you're not a bot")) } }
         val bot = assertIs<FacetResolution.Failed>(Resolver().resolve(song(), QualityRequest.Maximum))
         assertEquals(HealthOutcome.RATE_LIMIT, bot.outcome)
-        assertEquals(YouTubeMusicStreamResolver.BOT_CHECK_REST_MS, bot.retryAfterMillis)
+        // Not a 429's own wait: the source's health policy decides how briefly it rests (D-111).
+        assertEquals(null, bot.retryAfterMillis)
 
         script.players.clear()
         val gone = Resolver()

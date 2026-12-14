@@ -240,7 +240,7 @@ fun DeviceBodyScreen(
     }
 }
 
-private enum class DisplayRow { Theme, Font, LyricsFont, LyricsTheme, LyricsBackground, Background, BackgroundColor, BackgroundOpacity, NoBackground, TextContrast }
+private enum class DisplayRow { Theme, Font, LyricsFont, LyricsTheme, LyricsBackground, LyricsLatin, Background, BackgroundColor, BackgroundOpacity, NoBackground, TextContrast }
 
 /** Settings ▸ Appearance ▸ Virtual display: theme, font, background and contrast. */
 @Composable
@@ -294,6 +294,12 @@ fun VirtualDisplayScreen(
                     ),
                 )
             }
+            // Lyrics in another script in Latin letters (D-116).
+            DisplayRow.LyricsLatin -> {
+                haptics.toggle(on = !screen.lyricsLatin)
+                val current = repository.appearance.value
+                repository.setAppearance(current.copy(screen = current.screen.copy(lyricsLatin = !current.screen.lyricsLatin)))
+            }
             DisplayRow.Background -> if (ownDisplay) haptics.reject() else onBackground()
             DisplayRow.BackgroundColor -> if (ownDisplay) haptics.reject() else onBackgroundColor()
             DisplayRow.BackgroundOpacity -> if (AppearanceLevel.BackgroundOpacity.unavailable(appearance) != null) haptics.reject() else onLevel(AppearanceLevel.BackgroundOpacity)
@@ -326,6 +332,7 @@ fun VirtualDisplayScreen(
             DisplayRow.LyricsFont -> MenuRow("Lyrics font", focused, value = screen.lyricsFont.label)
             DisplayRow.LyricsTheme -> MenuRow("Lyrics theme", focused, value = screen.lyricsTheme.label)
             DisplayRow.LyricsBackground -> MenuRow("Lyrics background", focused, value = screen.lyricsBackground.label, showChevron = false)
+            DisplayRow.LyricsLatin -> MenuRow("Lyrics in Latin letters", focused, value = if (screen.lyricsLatin) "On" else "Off", showChevron = false)
             DisplayRow.Background -> MenuRow(
                 "Background",
                 focused,

@@ -51,6 +51,7 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
                 lyricsFont = enumOf(prefs.getString(KEY_LYRICS_FONT, null), LyricsFont.SAME_AS_DISPLAY),
                 lyricsTheme = enumOf(prefs.getString(KEY_LYRICS_THEME, null), LyricsTheme.CLASSIC),
                 lyricsBackground = enumOf(prefs.getString(KEY_LYRICS_BACKGROUND, null), app.podium.core.designsystem.theme.LyricsBackground.AUTOMATIC),
+                lyricsLatin = prefs.getBoolean(KEY_LYRICS_LATIN, false),
                 background = enumOf(prefs.getString(KEY_DISPLAY_BACKGROUND, null), DisplayBackground.NONE),
                 solidArgb = prefs.getInt(KEY_DISPLAY_SOLID, VirtualDisplay.DEFAULT_SOLID) or OPAQUE,
                 imageUri = prefs.getString(KEY_DISPLAY_IMAGE, null),
@@ -92,12 +93,29 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         prefs.edit { putBoolean(KEY_STAY_IN_PODIUM, enabled) }
     }
 
-    private val _onlineLyrics = MutableStateFlow(prefs.getBoolean(KEY_ONLINE_LYRICS, false))
+    // Agreed to for LRCLIB alone before there were several libraries (D-116): asked again, since the
+    // song's details would now go to more of them.
+    private val _onlineLyrics = MutableStateFlow(
+        prefs.getBoolean(KEY_ONLINE_LYRICS, false) && prefs.getInt(KEY_LYRICS_CONSENT, 1) >= LYRICS_CONSENT,
+    )
     override val onlineLyrics: StateFlow<Boolean> = _onlineLyrics.asStateFlow()
 
     override fun setOnlineLyrics(enabled: Boolean) {
         _onlineLyrics.value = enabled
-        prefs.edit { putBoolean(KEY_ONLINE_LYRICS, enabled) }
+        prefs.edit {
+            putBoolean(KEY_ONLINE_LYRICS, enabled)
+            putInt(KEY_LYRICS_CONSENT, LYRICS_CONSENT)
+        }
+    }
+
+    // The lyrics libraries the listener turned off (D-116); all are on until then.
+    private val _lyricsLibrariesOff = MutableStateFlow(prefs.getStringSet(KEY_LYRICS_LIBRARIES_OFF, null)?.toSet() ?: emptySet())
+    override val lyricsLibrariesOff: StateFlow<Set<String>> = _lyricsLibrariesOff.asStateFlow()
+
+    override fun setLyricsLibrary(id: String, on: Boolean) {
+        val next = if (on) _lyricsLibrariesOff.value - id else _lyricsLibrariesOff.value + id
+        _lyricsLibrariesOff.value = next
+        prefs.edit { putStringSet(KEY_LYRICS_LIBRARIES_OFF, next) }
     }
 
     private val _podiumKeyboard = MutableStateFlow(prefs.getBoolean(KEY_PODIUM_KEYBOARD, true))
@@ -187,6 +205,7 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
                 putString(KEY_LYRICS_FONT, lyricsFont.name)
                 putString(KEY_LYRICS_THEME, lyricsTheme.name)
                 putString(KEY_LYRICS_BACKGROUND, lyricsBackground.name)
+                putBoolean(KEY_LYRICS_LATIN, lyricsLatin)
                 putString(KEY_DISPLAY_BACKGROUND, background.name)
                 putInt(KEY_DISPLAY_SOLID, solidArgb)
                 // A reference only, never the picture itself (PODIUM_CUSTOMIZATION.md §7).
@@ -218,6 +237,8 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
             },
             crossfadeSeconds = prefs.getInt(KEY_CROSSFADE, 0).takeIf { it in AudioEffects.CROSSFADE_CHOICES } ?: 0,
             sound = enumOf(prefs.getString(KEY_SOUND_EFFECT, null), SoundEffect.NONE),
+            replayGain = enumOf(prefs.getString(KEY_REPLAY_GAIN, null), app.podium.player.api.ReplayGainMode.OFF),
+            bitPerfect = prefs.getBoolean(KEY_BIT_PERFECT, false),
         ),
     )
     override val effects: StateFlow<AudioEffects> = _effects.asStateFlow()
@@ -242,9 +263,21 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         prefs.edit { putString(KEY_SOUND_EFFECT, effect.name) }
     }
 
+    override fun setReplayGain(mode: app.podium.player.api.ReplayGainMode) {
+        _effects.value = _effects.value.copy(replayGain = mode)
+        prefs.edit { putString(KEY_REPLAY_GAIN, mode.name) }
+    }
+
+    override fun setBitPerfect(enabled: Boolean) {
+        _effects.value = _effects.value.copy(bitPerfect = enabled)
+        prefs.edit { putBoolean(KEY_BIT_PERFECT, enabled) }
+    }
+
     private companion object {
         const val KEY_EQ_ON = "equalizer"
         const val KEY_SOUND_EFFECT = "sound_effect"
+        const val KEY_REPLAY_GAIN = "replay_gain"
+        const val KEY_BIT_PERFECT = "bit_perfect"
         const val KEY_EQ_PRESET = "equalizer_preset"
         const val KEY_EQ_GAINS = "equalizer_gains"
         const val KEY_CROSSFADE = "crossfade_seconds"
@@ -278,6 +311,12 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         const val KEY_LYRICS_FONT = "lyrics_font"
         const val KEY_LYRICS_THEME = "lyrics_theme"
         const val KEY_LYRICS_BACKGROUND = "lyrics_background"
+        const val KEY_LYRICS_LATIN = "lyrics_latin"
+        const val KEY_LYRICS_LIBRARIES_OFF = "lyrics_libraries_off"
+        const val KEY_LYRICS_CONSENT = "lyrics_consent"
+
+        /** What online lyrics were agreed to: 1, LRCLIB alone; 2, the lyrics libraries (D-116). */
+        const val LYRICS_CONSENT = 2
         const val KEY_DISPLAY_BACKGROUND = "display_background"
         const val KEY_DISPLAY_SOLID = "display_solid"
         const val KEY_DISPLAY_IMAGE = "display_image_uri"

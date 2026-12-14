@@ -25,14 +25,26 @@ object LyricsMatcher {
         val have = TrackNormalizer.analyze(candidate.title, candidate.artist)
         if (want.version.identityKey.isEmpty() || want.version.identityKey != have.version.identityKey) return false
         if (want.version.tags != have.version.tags) return false
-        val artistsWanted = ArtistNames.comparableForms(request.artist)
-        val artistsFound = ArtistNames.comparableForms(candidate.artist)
+        val artistsWanted = forms(request.artist)
+        val artistsFound = forms(candidate.artist)
         if (artistsWanted.isEmpty() || artistsWanted.none { it in artistsFound }) return false
         val a = request.durationMs
         val b = candidate.durationMs
         if (a != null && a > 0 && b != null && b > 0 && abs(a - b) > DURATION_TOLERANCE_MS) return false
         return true
     }
+
+    /**
+     * A credit's comparable names, and for lyrics only (D-116, AETHER's rule): a name filed with the
+     * other name it goes by in brackets, as KuGou files "BTS (防弹少年团)", is both of its names. The
+     * matcher that decides which copy of a song plays (`sources:api`) is left as it is.
+     */
+    private fun forms(credit: String): Set<String> =
+        ArtistNames.comparableForms(credit) + ArtistNames.split(credit).flatMap { name ->
+            ALIASED.matchEntire(name.trim())?.let { m -> listOf(m.groupValues[1], m.groupValues[2]).map(ArtistNames::normalize).filter { it.length >= 2 } }.orEmpty()
+        }
+
+    private val ALIASED = Regex("""(.+?)\s*[(（\[]([^()（）\[\]]+)[)）\]]""")
 
     /** The best of several candidates: a match, preferring the closest length, then the same album. */
     fun <T> best(request: LyricsRequest, candidates: List<T>, describe: (T) -> Candidate): T? =

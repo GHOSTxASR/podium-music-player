@@ -69,6 +69,11 @@ data class VirtualDisplay(
     val lyricsTheme: LyricsTheme = LyricsTheme.CLASSIC,
     /** Classic's paper (D-100): turning with every line, or always black, or always white. */
     val lyricsBackground: LyricsBackground = LyricsBackground.AUTOMATIC,
+    /**
+     * Lyrics in another script shown in Latin letters (D-116), the line's own words beneath; worked
+     * out on the phone. Off unless the listener turns it on.
+     */
+    val lyricsLatin: Boolean = false,
     val background: DisplayBackground = DisplayBackground.NONE,
     /** The solid colour (opaque ARGB): the background itself, or the base under an image. */
     val solidArgb: Int = DEFAULT_SOLID,
@@ -111,6 +116,9 @@ data class DisplaySurface(val solid: Color, val image: ImageBitmap?, val imageAl
 val LocalLyricsTheme = staticCompositionLocalOf { LyricsTheme.CLASSIC }
 
 val LocalLyricsBackground = staticCompositionLocalOf { LyricsBackground.AUTOMATIC }
+
+/** Whether lyrics in another script are shown in Latin letters (D-116), provided by `PodiumTheme`. */
+val LocalLyricsLatin = staticCompositionLocalOf { false }
 
 /** The resolved surface, or null when the theme's own canvas is shown. Read by `VirtualScreen`. */
 val LocalDisplaySurface = staticCompositionLocalOf<DisplaySurface?> { null }

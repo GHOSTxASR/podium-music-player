@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-14
+
+### Added
+- **ReplayGain (D-112):** Settings ▸ ReplayGain brings songs to one loudness by the levels their own files carry (ReplayGain or R128 tags, or Apple's Sound Check), by song or by album, never louder than a song's own peaks allow. Songs without those levels, YouTube Music's included, play as they are.
+- **Import and export playlists (D-114, issues #12, #13 and #16):** Music ▸ Playlists and Online ▸ Playlists now offer Import a playlist: from a file (an M3U or M3U8, a CSV such as Exportify's, a plain list of songs, or Spotify's whole data download) or from a public Spotify playlist's link (its first 100 songs). Each song is found among your own music for Music ▸ Playlists, or online for Online ▸ Playlists, and only when it's truly the same recording; what isn't found is listed at the end. Importing the same playlist again adds only what's new. Any playlist can be written out with Export playlist, as an M3U that other players open or as a spreadsheet.
+- **Online playlists in sync with your YouTube Music account (D-115):** signed in, each of Online ▸ Playlists has Sync with YouTube Music. Turned on, the playlist is made in your account (private), and from then on songs added or taken out on either side, and its name, go to the other. A playlist of your own in your account has Keep in sync on this phone. Only online playlists are ever synced; your local music and playlists stay on the phone.
+- **Lyrics from seven libraries (D-116):** online lyrics now ask lrc.red, BiniLyrics, BetterLyrics, LyricsPlus, Unison, LRCLIB and KuGou at once and show the best words found, timed word by word where a library has them. Settings ▸ Lyrics libraries turns each one off or on, and the lyric details name the library the words came from. Because song details now go to more services, Podium asks once more before looking lyrics up.
+- **Lyrics in Latin letters (D-116):** Settings ▸ Appearance ▸ Virtual display ▸ Lyrics in Latin letters shows Korean, Chinese, Japanese kana, Cyrillic, Greek, Arabic and other scripts in Latin letters, with the line's own words beneath. It's worked out on the phone; nothing is sent anywhere.
+- **Bit-perfect to a USB DAC (D-113):** on Android 14 and later, Settings ▸ Bit-perfect to a USB DAC sends a lossless song to a USB DAC exactly as it is, at its own sample rate and bit depth, past the equaliser and ReplayGain. Crossfade steps aside while a DAC is plugged in with it on.
+
+### Fixed
+- **Online music stops less (D-111, issue #22):** a dropped connection, a switch between Wi-Fi and mobile data or a busy server no longer stops the music after a few songs with "The music source isn't answering right now". Podium keeps trying the same song where it was, for up to a minute and a half, saying "Can't reach the music source. Trying again…", and carries on when the connection is back, screen off or not. A stream refused after a network change is asked for again, more than once. If the connection doesn't come back, the music pauses on the song and says to check your connection, then press play, rather than skipping through your queue.
+
+### Changed
+- **Videos play without lyrics (D-116):** a music video or other video no longer looks up lyrics; the lyrics screen says so.
+- **Songs you just heard online load from the phone (D-111):** Podium keeps up to 256 MB of recently heard songs in its cache, so going back in a song or playing it again soon doesn't fetch it again. YouTube Music's streams are now fetched in pieces.
+- **Hi-res audio keeps its detail (D-112):** 24-bit songs now reach a USB DAC, wired headphones or Bluetooth as float rather than cut to 16 bits, where the output really takes float, with the equaliser, the sound effect and ReplayGain still applied. The phone's own speaker stays at 16 bits. FLAC is now decoded by Android's own software decoder, never Samsung's, which garbles FLAC sent out as float.
+
 ## [0.1.5.1] - 2026-11-03
 
 ### Added

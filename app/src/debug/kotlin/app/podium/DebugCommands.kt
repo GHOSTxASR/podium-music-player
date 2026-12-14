@@ -29,9 +29,47 @@ internal fun applyDebugWindowCommand(intent: Intent?, activity: android.app.Acti
  * Debug builds: how each online song's stream was found, in logcat under `PodiumStreams` (D-98) —
  * per app asked, its HTTP code, playability status and the check's codes. Never an address, a cookie
  * or a visitor id.
+ *
+ * And what playback meets on the way (issue #22): `PodiumPlayback`, each player's loads, load errors
+ * (retried or not), stalls and lead over the song; `PodiumHealth`, every outcome recorded against a
+ * source, what it did to the source's health, and which code recorded it; `PodiumNetwork`, the
+ * phone's default network coming, going and changing kind.
  */
-internal fun installDebugDiagnostics() {
+internal fun installDebugDiagnostics(graph: AppGraph) {
     app.podium.sources.youtubemusic.StreamWalkDebug.trace = { android.util.Log.i("PodiumStreams", it) }
+    app.podium.player.service.PlaybackDebug.log = { android.util.Log.i("PodiumPlayback", it) }
+    app.podium.sources.api.SourceHealthDebug.trace = { source, outcome, retryAfter, before, after ->
+        val frames = Throwable().stackTrace
+        val monitor = frames.indexOfLast { it.className == app.podium.sources.api.SourceHealthMonitor::class.java.name }
+        val by = frames.drop(monitor + 1).take(2).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}" }
+        val wait = retryAfter?.let { " retry-after $it ms" }.orEmpty()
+        android.util.Log.i("PodiumHealth", "${source.value} $outcome$wait: $before -> $after (by $by)")
+    }
+    watchNetwork(graph.context)
+}
+
+private fun watchNetwork(context: android.content.Context) {
+    val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+    var last: String? = null
+    fun note(line: String) {
+        if (line == last) return
+        last = line
+        android.util.Log.i("PodiumNetwork", line)
+    }
+    connectivity.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) = note("default network $network available")
+
+        override fun onLost(network: android.net.Network) = note("default network $network lost")
+
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+            val kind = when {
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                else -> "other"
+            }
+            note("default network $network $kind validated=${caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)}")
+        }
+    })
 }
 
 internal fun handleDebugIntent(intent: Intent?, graph: AppGraph) {
@@ -108,7 +146,8 @@ internal fun handleDebugIntent(intent: Intent?, graph: AppGraph) {
         "space-leave" -> graph.debugSpace.value = false
         // Invented synced lyrics for the generated test tones only (device tests of the lyric screen):
         // lines through each tone with a long instrumental gap (about a third of the tone);
-        // --es podium.kind instrumental | notfound answers that instead; intro starts the words late. "lyrics-demo-off" goes back
+        // --es podium.kind instrumental | notfound answers that instead; intro starts the words late; korean gives
+        // invented Korean words (Latin letters, D-116). "lyrics-demo-off" goes back
         // to the service.
         "lyrics-demo" -> {
             val kind = intent.getStringExtra("podium.kind")
@@ -119,7 +158,7 @@ internal fun handleDebugIntent(intent: Intent?, graph: AppGraph) {
                     "notfound" -> app.podium.core.lyrics.LyricsResult.NotFound
                     else -> {
                         val length = request.durationMs ?: 30_000L
-                        val lines = DEMO_LINES.mapIndexed { i, text ->
+                        val lines = (if (kind == "korean") DEMO_LINES_KOREAN else DEMO_LINES).mapIndexed { i, text ->
                             // Half the lines, a long gap (the orb, or the line drawing on its own), then the
                             // rest; "intro": a long introduction first, then the lines close together.
                             val share = if (kind == "intro") 0.40 + i * 0.1 else if (i < 3) 0.06 + i * 0.12 else 0.75 + (i - 3) * 0.08
@@ -175,6 +214,11 @@ internal fun handleDebugIntent(intent: Intent?, graph: AppGraph) {
                 app.podium.update.Release(version, "v$version", "", app.podium.update.UpdateCenter.RELEASES_PAGE, null),
             )
         }
+        // Lyrics in Latin letters, as Settings sets it (D-116): --ez podium.on true | false
+        "lyrics-latin" -> {
+            val current = graph.deviceSettings.appearance.value
+            graph.deviceSettings.setAppearance(current.copy(screen = current.screen.copy(lyricsLatin = intent.getBooleanExtra("podium.on", true))))
+        }
         // Classic lyrics' paper, as Settings sets it (D-100): --es podium.background AUTOMATIC | BLACK | WHITE
         "lyrics-background" -> app.podium.core.designsystem.theme.LyricsBackground.entries.firstOrNull { it.name == intent.getStringExtra("podium.background") }?.let { choice ->
             val current = graph.deviceSettings.appearance.value
@@ -202,4 +246,14 @@ private val DEMO_LINES = listOf(
     "Slow and steady goes the night",
     "hold the line and let it run",
     "till the morning finds us home",
+)
+
+/** Invented Korean words for the test tones (D-116): plain phrases, no song's lyrics. */
+private val DEMO_LINES_KOREAN = listOf(
+    "물 위의 조용한 불빛",
+    "창문마다 노래가 있어",
+    "저녁을 건너 데려가 줘",
+    "천천히 밤이 흘러가",
+    "줄을 잡고 달려가자",
+    "아침이 우리를 찾을 때까지",
 )

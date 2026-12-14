@@ -16,6 +16,9 @@ import app.podium.core.model.Track
 import app.podium.core.model.TrackId
 import app.podium.sources.api.AccountIdentity
 import app.podium.sources.api.AccountLibraryFacet
+import app.podium.sources.api.AccountPlaylist
+import app.podium.sources.api.AccountPlaylistEntry
+import app.podium.sources.api.AccountPlaylistsFacet
 import app.podium.sources.api.AlbumDetail
 import app.podium.sources.api.AlbumSummary
 import app.podium.sources.api.ArtistDetail
@@ -64,6 +67,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.put
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -542,7 +546,8 @@ class YouTubeMusicSource internal constructor(
     private suspend fun playlistPage(playlistId: String, maxTracks: Int): Outcome<PlaylistDetail> {
         val first = client.browse("VL$playlistId").watch()
         if (first is Outcome.Failure) return first
-        val page = YouTubeMusicParser.collection((first as Outcome.Success).value, albumPage = false)
+        val json = (first as Outcome.Success).value
+        val page = YouTubeMusicParser.collection(json, albumPage = false)
             ?: return Outcome.Failure(PodiumError.NotFound("playlist"))
         val songs = ArrayList(page.tracks)
         var token = page.continuation
@@ -566,6 +571,7 @@ class YouTubeMusicSource internal constructor(
                     trackCount = page.trackCount ?: tracks.size,
                 ),
                 tracks,
+                ownedByAccount = session != null && YouTubeMusicParser.editable(json),
             ),
         )
     }
@@ -747,6 +753,78 @@ class YouTubeMusicSource internal constructor(
         }
     }
 
+    /**
+     * The account's own playlists, changed as YouTube Music's own page changes them (D-115), for keeping
+     * ONLINE's playlists in step. Each change is checked by YouTube's answer; a playlist is read whole.
+     */
+    override val accountPlaylists: AccountPlaylistsFacet = object : AccountPlaylistsFacet {
+        override suspend fun playlist(id: PlaylistId): Outcome<AccountPlaylist> {
+            requireSession()?.let { return Outcome.Failure(it) }
+            if (id.sourceId != this@YouTubeMusicSource.id) return Outcome.Failure(PodiumError.NotFound("playlist"))
+            val key = id.providerKey.removePrefix("VL")
+            val first = client.browse("VL$key").watch()
+            if (first is Outcome.Failure) return first
+            val json = (first as Outcome.Success).value
+            val page = YouTubeMusicParser.collection(json, albumPage = false) ?: return Outcome.Failure(PodiumError.NotFound("playlist"))
+            val songs = ArrayList(page.tracks)
+            var token = page.continuation
+            var pages = 0
+            while (token != null) {
+                // Every page or none: a page missing would read as songs taken out.
+                if (pages++ >= MAX_ACCOUNT_PLAYLIST_PAGES) return Outcome.Failure(PodiumError.Server(null))
+                val more = client.browse("VL$key", continuation = token).watch()
+                if (more is Outcome.Failure) return more
+                val next = YouTubeMusicParser.songsContinuation((more as Outcome.Success).value)
+                songs += next.items
+                token = next.continuation?.takeIf { it != token }
+            }
+            val entries = songs.distinctBy { it.setVideoId ?: it.videoId }.map { AccountPlaylistEntry(mapper.track(it), it.setVideoId) }
+            return Outcome.Success(AccountPlaylist(PlaylistId.of(this@YouTubeMusicSource.id, key), page.title, entries, YouTubeMusicParser.editable(json)))
+        }
+
+        override suspend fun create(name: String, tracks: List<Track>): Outcome<PlaylistId> {
+            requireSession()?.let { return Outcome.Failure(it) }
+            val made = client.createPlaylist(name, PRIVATE, videoIds(tracks)).watch()
+            if (made is Outcome.Failure) return made
+            val key = YouTubeMusicParser.createdPlaylist((made as Outcome.Success).value) ?: return Outcome.Failure(PodiumError.Server(null))
+            cursors.clear() // the account's playlists changed
+            return Outcome.Success(PlaylistId.of(this@YouTubeMusicSource.id, key))
+        }
+
+        override suspend fun add(id: PlaylistId, tracks: List<Track>): Outcome<Unit> =
+            edit(id, videoIds(tracks).map { v -> action("ACTION_ADD_VIDEO") { put("addedVideoId", v); put("dedupeOption", "DEDUPE_OPTION_SKIP") } })
+
+        override suspend fun remove(id: PlaylistId, entries: List<AccountPlaylistEntry>): Outcome<Unit> =
+            edit(
+                id,
+                entries.filter { it.track.source.sourceId == this@YouTubeMusicSource.id && it.entryKey != null }.map { e ->
+                    action("ACTION_REMOVE_VIDEO") { put("removedVideoId", e.track.source.providerKey); put("setVideoId", e.entryKey) }
+                },
+            )
+
+        override suspend fun rename(id: PlaylistId, name: String): Outcome<Unit> =
+            edit(id, listOf(action("ACTION_SET_PLAYLIST_NAME") { put("playlistName", name) }))
+
+        private fun videoIds(tracks: List<Track>): List<String> =
+            tracks.filter { it.source.sourceId == this@YouTubeMusicSource.id }.map { it.source.providerKey }
+
+        private suspend fun edit(id: PlaylistId, actions: List<kotlinx.serialization.json.JsonObject>): Outcome<Unit> {
+            requireSession()?.let { return Outcome.Failure(it) }
+            if (id.sourceId != this@YouTubeMusicSource.id) return Outcome.Failure(PodiumError.NotFound("playlist"))
+            // A hundred changes at a time, as the page's own editor sends a long list of them.
+            for (chunk in actions.chunked(EDITS_AT_ONCE)) {
+                val r = client.editPlaylist(id.providerKey.removePrefix("VL"), chunk).watch()
+                if (r is Outcome.Failure) return r
+                if (!YouTubeMusicParser.edited((r as Outcome.Success).value)) return Outcome.Failure(PodiumError.Server(null))
+            }
+            cursors.clear()
+            return Outcome.Success(Unit)
+        }
+
+        private fun action(name: String, fields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+            kotlinx.serialization.json.buildJsonObject { put("action", name); fields() }
+    }
+
     private suspend fun <T> libraryList(browseId: String, offset: Int, limit: Int, map: (YtmItem) -> T?): Outcome<List<T>> {
         requireSession()?.let { return Outcome.Failure(it) }
         return cursors.get<YtmItem>("library:$browseId") {
@@ -784,6 +862,15 @@ class YouTubeMusicSource internal constructor(
         private const val RADIO_PAGES = 3
         private const val MAX_PLAYLIST_TRACKS = 1_000
         private const val MAX_PLAYLIST_PAGES = 12
+
+        /** An account's playlist read for keeping in step (D-115): up to 5,000 songs, YouTube's own limit. */
+        private const val MAX_ACCOUNT_PLAYLIST_PAGES = 60
+
+        /** Changes sent to a playlist at once (D-115). */
+        private const val EDITS_AT_ONCE = 100
+
+        /** Playlists made for keeping in step are the listener's alone (D-115). */
+        private const val PRIVATE = "PRIVATE"
         private const val PAGE_CACHE_MS = 10 * 60 * 1000L
 
         /**

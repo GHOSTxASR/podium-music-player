@@ -2130,3 +2130,240 @@ Every significant decision, newest at the bottom. Major ones have an ADR in `adr
   is new and never repeating within itself, a song removed going back in at the end, a new playlist
   made with the same song twice holding it once, and ONLINE's playlist keeping its moves and removes
   with the duplicate gone. D-106's "a song twice" test is reversed. The whole suite passes.
+
+### D-111 · Online music keeps playing through a passing problem (issue #22)
+- **Context:** issue #22: on a Samsung phone (One UI, signed in, YouTube Music only, battery
+  unrestricted), songs stop with "The music source isn't answering right now", usually with the
+  screen off or after moving between Wi-Fi and mobile data. Diagnosed without the phone, from the
+  code and a reproduction (`OnlineOutageTest`, run against the code before this change):
+  - **The breaker benched the only source.** One `SourceHealthMonitor` serves the resolver, the
+    engine and the catalogue. Three network failures in a row (the song playing and the one asked
+    ahead, during a network switch, are already two) opened YouTube Music's breaker for 30 s. While
+    it was open every resolve failed at once as `Miss(SOURCE_UNAVAILABLE)`, which reads as
+    `PodiumError.Server`: "isn't answering right now. Skipping to the next song" — three times,
+    and then the engine stopped for good with the same words. The test ended with "playback stopped
+    after 3 errors … its health: Unreachable". A failure while it was open re-armed it; a failure
+    during a rate limit's rest overwrote the rest.
+  - **A player in error is asleep.** ExoPlayer holds its wake and Wi-Fi locks (`WAKE_MODE_NETWORK`)
+    only while buffering or ready. Every error left it idle, and the engine's recovery ran on a
+    1.5 s timer (skip) or a coroutine (a fresh stream) with nothing keeping the CPU awake: with the
+    screen off, One UI is free to sleep before either happens. Media3 keeps the service in front for
+    10 minutes after playback stops (`DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS`), so the foreground
+    service itself was not what stopped the music. Crossfade's second player had no wake mode.
+  - **Every failure was final.** Media3 retried a load three times in about 3 s; then the song was
+    skipped. A refused stream (stream addresses can be bound to the network that asked for them) was
+    asked for afresh once per song, ever.
+  - **Ranges:** measured from a laptop (not the phone), the app the walk asks first
+    (`VISIONOS`) served whole songs as one open-ended request at 4,794, 4,702 and 2,729 kB/s, and as
+    1 MB ranges at 3,116, 1,699 and 2,932 kB/s; NewPipe's stream at 6,101 kB/s open-ended, 2,968 kB/s
+    ranged. BitChord's 15 kB/s pacing of open-ended reads was not seen. Not measured on a phone or on
+    mobile data.
+- **Decision:**
+  - **The source every song of its environment plays from and falls back to is never benched**
+    (`HealthPolicy.FALLBACK`, given to YouTube Music by the app graph; `SourceHealthMonitor.usePolicy`).
+    Failures make it `Degraded`, never `Unreachable`. A real 429 rests it as long as its
+    `Retry-After` asks, up to 10 minutes; without one (a bot check) only 10 s. Custom sources and
+    every other source keep the breaker (D-37, D-96). For every source, a failure during a rate
+    limit's rest no longer ends it early, and a second limit never shortens a longer rest.
+  - **The player retries a passing problem itself** (`PodiumLoadErrorPolicy`): no network, a
+    timeout, 408/429/5xx, a resolve that failed for one of these or found the source resting. At
+    once, then after 1, 2, 4, 8 and 15 s (15 s from then on), or as long as `Retry-After` asks (up to
+    a minute), for up to 90 s from the first failure in a row. It stays buffering meanwhile, so it
+    keeps its locks and the service stays in front; Now Playing says "Can't reach the music source.
+    Trying again…" (`Recovery.RECONNECTING`) while nothing plays. A refused stream, a song no source
+    has, bad media and a stream of another kind go to the engine at once. Anything else keeps
+    Media3's own few retries.
+  - **A refused stream is asked for afresh up to three times per song within three minutes**, by
+    the player itself: the engine marks the song and prepares again, and the loader asks the source
+    that served it (D-18), so playback carries on where it was without the player sitting in error.
+  - **The next song starts at once**, not after a timer; the note saying why stays up 1.5 s at least.
+    A song lost to a passing problem (after its 90 s) may be skipped once; a second song in a row
+    lost the same way pauses the music on it, with "Can't reach the music source. Check your
+    connection, then press play." (or "is busy" / "isn't answering. Wait a minute, then press play").
+    Play prepares again (Media3 does so for a player in error). Songs that can't play for reasons
+    of their own still stop the music after three in a row, as before. The skip note for a server
+    problem now says the source "didn't answer for this song".
+  - **A network change** (`NetworkChanges`): queued songs' stream addresses are forgotten and asked
+    for again before they play; a song waiting to retry tries again at once.
+  - **googlevideo streams are read as bounded ranges** (`ChunkedDataSource`, BitChord's, by way of
+    AETHER; GPL-3.0, credited in `third_party/CODE.md`): 1 MB, 512 KB for the apps that refuse more,
+    for a stream that carries its size (`clen`). Not for speed (not seen from the laptop) but because
+    the apps the walk falls back to are the ones paced, and a range that fails costs one range.
+    Every other server, manifest and local file is read exactly as before.
+  - **A stream cache** (`StreamCache`, Media3 `SimpleCache`): up to 256 MB in the app's cache
+    directory, least recently heard dropped first, one per process (the app graph keeps it). Only a
+    whole file the source vouches for (`PlayableMedia.cacheable`, keyed by song, format and size,
+    so a fresh address hits the same entry) goes through it; a retry, a seek back or the same song
+    soon reads what was fetched. Live stations, manifests and music on the phone never do. A cache
+    that fails is read past, never a reason a song stops.
+  - Crossfade's second player gets `WAKE_MODE_NETWORK` like the first.
+- **Verified (laptop only, no phone):** health policy tests (never benched, `Retry-After` and its
+  cap, a rest that failures don't end, breakers for other sources); the retry policy (steps, budget,
+  `Retry-After`, what goes to the engine, what counts as passing); ranges byte for byte, range sizes
+  per app, a range cut short, other hosts untouched; `OnlineOutageTest` (the reproduction above, now
+  playing the same song once the network is back; an outage that doesn't end pausing on the second
+  song with the reason); `StreamRefreshTest` (three fresh streams per song, then the next song; a busy
+  server retried on the same song); `StreamCacheKeyTest` (a vouched-for file keeps the same cache key
+  across fresh addresses; nothing else gets one, so nothing else is cached).
+- **On a phone (2026-12-14, Nothing Phone (3a), Android 17, debug build, autoplay from one
+  YouTube Music song, charging):** 29 minutes screen on over Wi-Fi, sampled every minute: playing in
+  every sample, 7 songs in a row each started in 0.9–1.7 s, three dropped reads retried at once without
+  a stop. Then 10 minutes screen off, sampled every 15 s: Wi-Fi turned off at 2 min (to 5G mobile data)
+  and on again at 5 min. Playing in every sample, no error; the network change was noticed both times
+  with nothing to recover; a song ended and the next started over mobile data (resolved in 1.3 s) right
+  after the switch, and the queue was topped up there; two more songs on Wi-Fi again (2.3 s, 5.0 s).
+  **Not checked:** One UI (the reporter's Samsung) and its battery limits, Doze (the phone was
+  charging, so it never dozed), a long outage. Seen working on this phone; #22
+  itself is for the reporter to confirm.
+
+### D-112 · Podium's own sound path: float where the output is real, ReplayGain (2026-12-13)
+
+- **Context.** Media3's own sink leaves its audio processors out of the path whenever it outputs float,
+  so turning on float output alone would have silently dropped the equaliser (D-76), the sound effect
+  (D-89) and the meter (D-82) for hi-res files. AETHER carries BitChord's answer to that: a sink that
+  takes every decoded PCM format into float blocks before Media3 sees it.
+- **Decision.** BitChord's sound path, by way of AETHER (GPL-3.0; `player/service/.../audio/`):
+  `PrecisionAudioSink` takes 16-, 24-, 32-bit and float PCM into float blocks, runs `DspChain` on them
+  (equaliser, sound effect, ReplayGain, meter, in that order) and hands Media3's sink float where the
+  route takes it (`OutputRoute`, `AudioOutputPolicy`: never on the phone's own speaker; elsewhere only
+  where Android offers a direct float path or the device says it takes float) and 16-bit otherwise.
+  Podium's own processors run in it as they are (`Media3Stage`); AETHER's Automix loop mix is left out
+  (Podium has no Automix). FLAC is decoded in software, never by Samsung's decoder, which garbles it in
+  float (BitChord's `flacSafeCodecs`). Speed is the AudioTrack's own, so crossfade's catching up (D-77)
+  still works on a float route; its buffer is sized for 1.5x, not Media3's 8x.
+- **ReplayGain.** Settings ▸ ReplayGain: off, by song, by album. Gramophone's `ReplayGainUtil` (GPL-3.0,
+  via AETHER) reads ReplayGain and R128 tags, iTunes' Sound Check and ID3's RVA2/RVAD; the gain never
+  takes a song above its own peaks and never raises one by more than 15 dB. Songs without levels,
+  YouTube Music's among them, play as they are (YouTube's loudness figure isn't used).
+- **Never claimed.** Nothing on screen says "float" or "hi-res" because of this; the labels stay
+  per `audio-architecture.md` §5.
+- **Verified (laptop).** AETHER's tests, ported: `PrecisionAudioSinkTest` (38: a 16-bit song comes out
+  sample for sample with nothing on; 24-bit survives exactly as float; the phone's speaker gets 16-bit;
+  Podium's equaliser and meter on float), `AudioOutputPolicyTest` (14), `ReplayGainTest` (11); every
+  player test still passes. **Not checked on a phone:** float on a USB DAC or Bluetooth, the FLAC
+  decoder choice on a Samsung, and how ReplayGain sounds.
+
+### D-113 · Bit-perfect to a USB DAC (2026-12-13)
+
+- **Decision.** Settings ▸ Bit-perfect to a USB DAC (Android 14 and later; the row isn't there before).
+  With it on and a USB DAC attached, a song the DAC can take as it is (integer PCM, its own rate,
+  depth and channels) goes to it through Android's bit-perfect mixer, untouched: no equaliser, effect
+  or ReplayGain. Anything else, or a DAC that refuses, plays the ordinary way (D-112). BitChord's
+  `BitPerfectAudioSink`, `BitPerfectRoutingSink`, `BitPerfectOutput`, `BitPerfectTransport` and
+  `DirectAudioProbe` (Apache-2.0) and its `MixerTransport` and `BitPerfectPcm` (from Mornye,
+  LGPL-3.0-only), by way of AETHER, which left out BitChord's native direct-USB drivers and its
+  converter for limited DACs (that isn't bit-perfect). Only the song's own player asks for it.
+- **Crossfade stands down** while bit-perfect output is on and a DAC is attached: a DAC held
+  bit-perfect plays one stream, so a second one would be muted. A custom source's copy taking over
+  mid-song (D-92) isn't held back; with lossy copies it plays the ordinary way.
+- **Verified (laptop).** AETHER's `BitPerfectAudioSinkTest` (22) and `BitPerfectPcmTest` (10), ported.
+  **Not checked on a phone or a DAC.**
+
+### D-114 · Playlists in from files and Spotify links, and out as M3U or CSV (2026-12-14, issues #12, #13, #16)
+
+- **Decision.** Music ▸ Playlists and Online ▸ Playlists each have **Import a playlist**: from a file
+  the listener chooses (M3U/M3U8, CSV such as Exportify's or a spreadsheet, a plain list of songs, or
+  Spotify's data download, playlists and liked songs) or from a public Spotify playlist's link, read
+  from the embed page Spotify serves anyone (its first 100 songs; a private playlist comes in the data
+  download). Each playlist gets **Export playlist**: an M3U8 (a song on the phone by its file's path,
+  an online song by its YouTube Music link) or a CSV. AETHER's `core:transfer` and its import, by way
+  of AETHER (GPL-3.0; reading and matching after LastWave-Native, GPL-3.0), as Podium's
+  `:core:transfer` (pure Kotlin) and `app/.../transfer/`.
+- **Each world finds its own songs (D-34).** An import into Music ▸ Playlists finds songs only among
+  the phone's music; one into Online's, only in the online catalogue. A song is taken only when it's
+  the same recording by the matcher's rules (Podium's own: the same words once packaging is set aside,
+  the same version, a shared artist, a length within 12 s, explicit and clean kept apart); anything
+  else is listed as not found rather than played wrong. A YouTube link in a file is a claim, checked
+  against the words beside it.
+- **Never doubled.** A playlist read again goes into the playlist it made (remembered by where it came
+  from: the Spotify playlist, or the file's name), even renamed, and gains only what it's missing; a
+  song is never added twice (D-110). Spotify's liked songs come in as a playlist, "Liked on Spotify":
+  Podium doesn't like songs on the listener's account for them.
+- **Left out of AETHER's.** Its own file format, Apple Music links, folders, and liking imported songs.
+- **Running.** One import at a time, in the app's scope: leaving the screen doesn't stop it; Stop keeps
+  the playlists already written. Online searches are patient: a rate limit pauses every search; no
+  connection stops the import, saying how to finish it. Podium's change to AETHER's finder: the same
+  YouTube link beside other words is checked again, not taken from memory.
+- **Verified (laptop).** `:core:transfer` tests (45: AETHER's file, link and matching tests on Podium's
+  songs, plus the import itself: a playlist made once, nothing doubled when read again, liked songs,
+  a rate limit waited out, a lost connection stopping cleanly, the phone's songs found by their words
+  and never a live version for a studio one); the link import's host check and export file names.
+  **Not checked on a phone:** the file picker, a real Spotify link, importing into either world, and
+  opening an exported M3U in another player.
+
+### D-115 · Online playlists kept in sync with the YouTube Music account (2026-12-14)
+
+- **Decision.** Each of ONLINE's own playlists (Online ▸ Playlists) has **Sync with <service>**
+  (the online source's own name, from its descriptor) while an account is signed in. On, the playlist
+  is made in the account (private) if it has no copy there yet, and from then on what either side
+  gains or lets go of goes to the other, and so does its name: when it's turned on, when the phone
+  comes online signed in, when its page is opened (once a minute at most), and two seconds after it's
+  changed here. An account playlist of the listener's own (one YouTube Music lets the account change)
+  has **Keep in sync on this phone**: it becomes one of ONLINE's playlists, kept in step. AETHER's
+  `PlaylistSync` and `SyncPlan` (GPL-3.0), ported into `:core:transfer` (pure Kotlin, its tests with
+  it), with the app's side in `app/.../transfer/OnlinePlaylistSync.kt`.
+- **ONLINE only (D-34).** Only ONLINE's playlists are ever kept in sync. Local playlists and local
+  music never reach the account; only the online source's own songs in a playlist are sent, and
+  nothing else in it is touched.
+- **Likes are not part of it.** Podium's online likes are already the account's (written to it as
+  they're made, D-34), so AETHER's syncing of liked songs isn't ported.
+- **How it agrees.** Each playlist remembers what both sides held when they last agreed; a song added
+  on one side goes to the other, a song taken out of one is taken out of the other, and the first
+  time both are joined, nothing is taken from either. A name changed on one side goes to the other;
+  changed on both, this phone's wins. Every change to the account is read back before it's counted:
+  a song the account won't take twice is kept here only and not offered again; a step that didn't
+  take is made again next time. The account's copy is read whole (up to 5,000 songs) or not at all,
+  so a missing page never reads as songs taken out.
+- **Whose account.** A playlist remembers the account it was kept with and syncs only while that
+  account is signed in; signed into another, it says so and writes nothing. Turning Sync off and on
+  with the other account starts afresh with it (made there, joined, nothing taken).
+- **Ending.** Off, the playlist stays as it last was. Deleting it here ends its sync; its copy in the
+  account stays (the delete question says so). A copy deleted in the account ends the sync and the
+  playlist stays here; a copy is judged deleted only once it has been in sync, never while one just
+  made can't be read yet (it would be made twice). A playlist the account can no longer change turns sync off and says why.
+- **YouTube Music's side.** `AccountPlaylistsFacet` in `sources:api`: read whole, create (private),
+  add (skipping songs already there), remove (by the playlist's own entry id), rename. YouTube Music
+  makes them with the requests its own page sends (`playlist/create`, `browse/edit_playlist`, a
+  hundred changes at a time), signed in, each checked by the answer (`STATUS_SUCCEEDED`). A playlist
+  page now says when it's the account's own (`PlaylistDetail.ownedByAccount`).
+- **Verified (laptop).** `SyncPlanTest` (11, AETHER's), `PlaylistSyncTest` (9: made once with its songs,
+  both ways, names both ways, a refused song kept here, another account writes nothing, an account
+  playlist kept here and another's refused, a copy deleted in the account, a copy just made that can't
+  be read yet never made twice, ties kept across restarts),
+  YouTube Music's answers read (2 parser tests). **Not checked on a phone or against the live
+  service:** making, changing and reading back a playlist in a real account, and the rows on either
+  page.
+
+### D-116 · Lyrics from seven libraries, in Latin letters on request, and none for videos (2026-12-14)
+
+The listener asked for AETHER's lyrics libraries, its Latin letters, and no lyrics for music videos.
+
+- **The libraries.** AETHER's lyrics layer (itself grown from Podium's) is brought back whole:
+  `LyricsChain` asks lrc.red, BiniLyrics, BetterLyrics, LyricsPlus, Unison, LRCLIB and KuGou at once
+  and keeps the best answer (word-timed over line-timed over instrumental over plain; the earlier
+  library among equals; 7 s at most; an answer reaching 8 s past the song's end dropped). Every
+  library's candidates pass Podium's lyrics matcher first, so another recording's words are still
+  never shown. AETHER's richer lines come with it (word ends, syllables, a second voice, background
+  vocals, who the words came from); Podium's screens draw what they drew before and name the library.
+- **One rule bent for lyrics only.** A name filed with its other name in brackets ("BTS (防弹少年团)",
+  as KuGou files it) counts as both names in `LyricsMatcher`. The matcher that decides which copy of a
+  song plays (`sources:api`, D-17) is not changed: an extra name never makes two recordings one.
+- **Consent.** Online lyrics still governs everything (D-11). Consent given when only LRCLIB was asked
+  is asked again, since the song's details now go to more services; the question names "the lyrics
+  libraries chosen in Settings". Settings ▸ Lyrics libraries turns each one off or on (all on).
+- **Latin letters.** Settings ▸ Appearance ▸ Virtual display ▸ Lyrics in Latin letters (off by
+  default) shows a line in another script in Latin letters, the line's own words beneath, smaller. Worked
+  out on the phone by AETHER's romaniser (Android's ICU, and its own Revised Romanization for Korean);
+  nothing is sent. Each word keeps its own time; a Japanese line with kanji stays as it is. The
+  Continuous line draws the Latin words without the original beneath.
+- **Videos.** A music video or other video asks for no lyrics (as in AETHER): its words are on screen,
+  and its timing rarely matches the song's. The lyrics screen says "Videos play without lyrics".
+- **Licensing.** The ported files keep their notices and say where they came from (AETHER, GPL-3.0;
+  the libraries after BitChord's providers, GPL-3.0); `third_party/CODE.md` lists them.
+- **Verified (laptop).** 72 tests in `core:lyrics` (AETHER's `LyricsCoreTest`, 20, and `WrongSongTest`,
+  12, among them), `LatinLyricsTest` (4), `LyricsScreenTest` (16), the app compiles. Asked live from
+  the laptop for four songs: six libraries answer, the chain keeps a word-timed answer each time
+  (LYRICS_ARCHITECTURE.md §15); BiniLyrics sits behind Cloudflare's browser check, which Podium
+  doesn't pass. On the phone: Latin letters over invented Korean lines, and "Videos play without
+  lyrics" for an official music video, seen as described (LYRICS_ARCHITECTURE.md §15). Not checked on the
+  phone: the libraries' live answers there, the Continuous line in Latin letters, the settings page.

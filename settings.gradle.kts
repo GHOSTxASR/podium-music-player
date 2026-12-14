@@ -22,6 +22,7 @@ rootProject.name = "podium"
 include(":core:model")
 include(":core:common")
 include(":core:lyrics")
+include(":core:transfer")
 include(":sources:api")
 include(":player:api")
 

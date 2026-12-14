@@ -60,7 +60,7 @@ Priority: **P0** = v1.0 must ship · **P1** = v1.x · **P2** = later.
 | Queue | Up Next with Playing Next / context / Autoplay sections; play next, add, remove, reorder, clear, save as playlist; survives process death | P0 |
 | Autoplay | Deterministic, explainable continuation; no repeats | P0 (library signals) · P1 (source similarity) |
 | Library | Like/unlike, playlists CRUD + reorder + search, history | P0 |
-| Lyrics | Synced + plain, offline cache; providers: source → embedded → LRCLIB (consented) | P1 |
+| Lyrics | Synced + plain, offline cache; providers: source → embedded → the lyrics libraries, LRCLIB among them (consented, D-116); Latin letters on the phone | P1 |
 | Search | Unified across sources + local library, suggestions, history, offline fallback | P0 |
 | Downloads | Queue, pause/resume/retry/cancel, groups (album/playlist/liked) with auto-sync, storage accounting, integrity checks | P1 |
 | Settings | Audio quality, playback, appearance (theme, highlight, transparency, wheel), sources, storage, lyrics, privacy, about | P0 |

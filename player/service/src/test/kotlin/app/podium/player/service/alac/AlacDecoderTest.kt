@@ -123,6 +123,7 @@ class AlacDecoderTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val factory = app.podium.player.service.EffectsRenderersFactory(
             context, app.podium.player.service.EqualizerProcessor(), app.podium.player.service.SoundEffectProcessor(),
+            app.podium.player.service.audio.ReplayGainProcessor(), app.podium.player.service.audio.OutputRoute(context),
         )
         val handler = Handler(android.os.Looper.getMainLooper())
         val renderers = factory.createRenderers(handler, object : androidx.media3.exoplayer.video.VideoRendererEventListener {}, object : androidx.media3.exoplayer.audio.AudioRendererEventListener {}, {}, {})

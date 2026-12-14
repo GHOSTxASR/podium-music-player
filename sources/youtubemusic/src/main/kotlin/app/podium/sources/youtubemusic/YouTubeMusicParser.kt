@@ -303,6 +303,15 @@ internal object YouTubeMusicParser {
         )
     }
 
+    /** The id of a playlist just made in the account (D-115). */
+    fun createdPlaylist(json: JsonObject): String? = json.at("playlistId").str?.takeIf { it.isNotBlank() }
+
+    /** Whether a change to one of the account's playlists was taken (D-115). */
+    fun edited(json: JsonObject): Boolean = json.at("status").str == "STATUS_SUCCEEDED"
+
+    /** Whether a playlist's page is one the account may change: its own (D-115). */
+    fun editable(json: JsonObject): Boolean = json.findFirst("musicEditablePlaylistDetailHeaderRenderer") != null
+
     fun songsContinuation(json: JsonObject): YtmPage<YtmSong> {
         val (entries, continuation) = continuationEntries(json)
         return YtmPage(entries.mapNotNull { item(it, Hint.SONG) as? YtmSong }, continuation)

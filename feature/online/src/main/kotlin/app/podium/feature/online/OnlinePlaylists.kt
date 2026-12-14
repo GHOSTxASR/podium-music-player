@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
  * source can hold them they live on the device; every one belongs to its online source.
  */
 @Composable
-fun OnlinePlaylistsScreen(repository: OnlineRepository, navigate: (OnlinePlace) -> Unit) {
+fun OnlinePlaylistsScreen(repository: OnlineRepository, actions: OnlineActions, navigate: (OnlinePlace) -> Unit) {
     val playlists by repository.playlists.collectAsStateWithLifecycle(initialValue = null)
     val list = playlists ?: return
     val entries = listOf(
@@ -39,6 +39,9 @@ fun OnlinePlaylistsScreen(repository: OnlineRepository, navigate: (OnlinePlace) 
             PendingPlaylist.tracks = emptyList()
             navigate(OnlinePlace.NamePlaylist())
         },
+    ) + listOfNotNull(
+        // Bringing playlists in from a file or a link (D-114), found in the online catalogue.
+        OnlineEntry("Import a playlist", MenuPreview.None, chevron = true) { actions.importPlaylists() }.takeIf { actions.canTransferPlaylists },
     ) + list.map { p ->
         OnlineEntry(p.name, MenuPreview.None, value = if (p.trackCount == 1) "1 song" else "${p.trackCount} songs", key = "playlist:${p.id}") {
             navigate(OnlinePlace.MyPlaylist(p.id, p.name))
@@ -52,20 +55,35 @@ private sealed interface MineRow {
     data object Play : MineRow
     data object Shuffle : MineRow
     data object Rename : MineRow
+    data object Sync : MineRow
+    data object Export : MineRow
     data object Delete : MineRow
     data class Entry(val entry: OnlinePlaylistEntry, val index: Int) : MineRow
 }
 
-/** One online playlist: Play, Shuffle, Rename, Delete, then its songs (hold Center to move or remove one). */
+/** Where one of ONLINE's playlists is kept, and how its sync stands (D-115). */
+private fun syncLine(sync: PlaylistSyncStatus?): String = when {
+    sync == null || !sync.on -> "Online playlist on this device"
+    sync.problem != null -> sync.problem
+    sync.syncing -> "Syncing with ${sync.service}…"
+    else -> "In sync with ${sync.service}"
+}
+
+/**
+ * One online playlist: Play, Shuffle, Rename, Sync (signed in; D-115), Delete, then its songs (hold
+ * Center to move or remove one).
+ */
 @Composable
 fun OnlineMyPlaylistScreen(place: OnlinePlace.MyPlaylist, repository: OnlineRepository, actions: OnlineActions, navigate: (OnlinePlace) -> Unit) {
     val contents by remember(place.id) { repository.playlist(place.id) }.collectAsStateWithLifecycle(initialValue = null)
+    val sync by remember(place.id) { actions.playlistSync(place.id) }.collectAsStateWithLifecycle(initialValue = null)
     val overlayHost = overlay()
     val scope = rememberCoroutineScope()
     val c = contents
     val entries = c?.entries.orEmpty()
     val playable = entries.map { it.track }.filter { it.availability !is Availability.Unavailable }
-    val rows = remember(c) {
+    val canSync = sync != null
+    val rows = remember(c, canSync) {
         if (c == null) emptyList()
         else buildList {
             add(MineRow.Header)
@@ -74,6 +92,8 @@ fun OnlineMyPlaylistScreen(place: OnlinePlace.MyPlaylist, repository: OnlineRepo
                 add(MineRow.Shuffle)
             }
             add(MineRow.Rename)
+            if (canSync) add(MineRow.Sync)
+            if (actions.canTransferPlaylists && entries.isNotEmpty()) add(MineRow.Export)
             add(MineRow.Delete)
             entries.forEachIndexed { i, e -> add(MineRow.Entry(e, i)) }
         }
@@ -85,8 +105,13 @@ fun OnlineMyPlaylistScreen(place: OnlinePlace.MyPlaylist, repository: OnlineRepo
             MineRow.Play -> actions.play(playable, 0, name)
             MineRow.Shuffle -> actions.shuffle(playable, name)
             MineRow.Rename -> navigate(OnlinePlace.NamePlaylist(place.id, name))
+            MineRow.Sync -> sync?.let { actions.setPlaylistSync(place.id, !it.on) }
+            MineRow.Export -> actions.exportPlaylist(place.id, name)
             MineRow.Delete -> overlayHost.show(
-                MenuSpec("Delete “$name”?", listOf(MenuAction("Delete playlist") { repository.deletePlaylist(place.id) }, MenuAction("Keep it") {})),
+                MenuSpec(
+                    "Delete “$name”?" + if (sync?.on == true) " Its copy in ${sync?.service} stays." else "",
+                    listOf(MenuAction("Delete playlist") { repository.deletePlaylist(place.id) }, MenuAction("Keep it") {}),
+                ),
             )
             is MineRow.Entry -> playable.indexOfFirst { it.id == row.entry.track.id }.takeIf { it >= 0 }?.let { actions.play(playable, it, name) }
             else -> Unit
@@ -119,6 +144,8 @@ fun OnlineMyPlaylistScreen(place: OnlinePlace.MyPlaylist, repository: OnlineRepo
                 MineRow.Play -> "play"
                 MineRow.Shuffle -> "shuffle"
                 MineRow.Rename -> "rename"
+                MineRow.Sync -> "sync"
+                MineRow.Export -> "export"
                 MineRow.Delete -> "delete"
                 is MineRow.Entry -> "entry:${it.entry.entryId}"
             }
@@ -140,11 +167,13 @@ fun OnlineMyPlaylistScreen(place: OnlinePlace.MyPlaylist, repository: OnlineRepo
                 entries.firstNotNullOfOrNull { it.track.artwork?.uri },
                 name,
                 if (entries.size == 1) "1 song" else "${entries.size} songs",
-                listOf("Online playlist on this device"),
+                listOf(syncLine(sync)),
             )
             MineRow.Play -> MenuRow("Play", focused, leading = PodiumSymbol.Play, showChevron = false)
             MineRow.Shuffle -> MenuRow("Shuffle", focused, leading = PodiumSymbol.Shuffle, showChevron = false)
             MineRow.Rename -> MenuRow("Rename", focused, showChevron = true)
+            MineRow.Sync -> MenuRow("Sync with ${sync?.service.orEmpty()}", focused, value = if (sync?.on == true) "On" else "Off", showChevron = false)
+            MineRow.Export -> MenuRow("Export playlist", focused, showChevron = false)
             MineRow.Delete -> MenuRow("Delete playlist", focused, showChevron = false)
             is MineRow.Entry -> OnlineTrackRow(row.entry.track, focused)
         }

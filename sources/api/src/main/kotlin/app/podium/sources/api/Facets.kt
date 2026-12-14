@@ -207,6 +207,32 @@ interface AccountLibraryFacet {
     suspend fun setLiked(track: Track, liked: Boolean): Outcome<Unit> = Outcome.Failure(PodiumError.Unsupported("likes"))
 }
 
+/** One song in an account's playlist, with the playlist's own id for that entry ([entryKey]), needed to take it out. */
+data class AccountPlaylistEntry(val track: Track, val entryKey: String?)
+
+/** One of an account's playlists, whole; [editable] when the account may change it (its own). */
+data class AccountPlaylist(val id: PlaylistId, val name: String, val entries: List<AccountPlaylistEntry>, val editable: Boolean)
+
+/**
+ * Writing to an online account's own playlists (D-115), so ONLINE's playlists can be kept in step
+ * with them. Signed in only. A playlist is read whole or not at all: a page missing would read as
+ * songs taken out of it.
+ */
+interface AccountPlaylistsFacet {
+    suspend fun playlist(id: PlaylistId): Outcome<AccountPlaylist>
+
+    /** A new private playlist in the account named [name] holding [tracks]; its id. */
+    suspend fun create(name: String, tracks: List<Track>): Outcome<PlaylistId>
+
+    /** Adds [tracks] at the end of [id], leaving out any it holds already. */
+    suspend fun add(id: PlaylistId, tracks: List<Track>): Outcome<Unit>
+
+    /** Takes [entries] out of [id]. */
+    suspend fun remove(id: PlaylistId, entries: List<AccountPlaylistEntry>): Outcome<Unit>
+
+    suspend fun rename(id: PlaylistId, name: String): Outcome<Unit>
+}
+
 /**
  * Live radio (D-90): stations streaming now, by genre. A station is a [Track] of kind
  * [app.podium.core.model.MediaKind.LIVE] — no duration, no end — that plays through the source's
@@ -323,4 +349,9 @@ data class PlaylistSummary(
     val year: Int? = null,
 )
 
-data class PlaylistDetail(val summary: PlaylistSummary, val tracks: List<Track>)
+data class PlaylistDetail(
+    val summary: PlaylistSummary,
+    val tracks: List<Track>,
+    /** The signed-in account's own playlist, which it may change (D-115). */
+    val ownedByAccount: Boolean = false,
+)

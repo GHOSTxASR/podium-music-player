@@ -95,4 +95,60 @@ class SourceHealthMonitorTest {
         monitor.record(id, HealthOutcome.POLICY_DISABLED)
         assertEquals(SourceHealth.Disabled, monitor.health(id))
     }
+    // --- D-111: the source every song falls back to (issue #22) ------------------------------------------
+
+    private val fallback = SourceId("fallback")
+
+    @Test
+    fun `the fallback source is never benched, however many failures in a row`() {
+        monitor.usePolicy(fallback, HealthPolicy.FALLBACK)
+        repeat(50) { monitor.record(fallback, HealthOutcome.NETWORK_FAILURE) }
+        assertEquals(SourceHealth.Degraded(50), monitor.health(fallback))
+        assertTrue(monitor.canAttempt(fallback))
+        monitor.record(fallback, HealthOutcome.SUCCESS)
+        assertEquals(SourceHealth.Healthy, monitor.health(fallback))
+    }
+
+    @Test
+    fun `other sources keep their breaker beside the fallback`() {
+        monitor.usePolicy(fallback, HealthPolicy.FALLBACK)
+        repeat(3) { monitor.record(id, HealthOutcome.SERVER_ERROR) }
+        assertIs<SourceHealth.Unreachable>(monitor.health(id))
+    }
+
+    @Test
+    fun `the fallback rests as long as a real Retry-After asks, up to ten minutes`() {
+        monitor.usePolicy(fallback, HealthPolicy.FALLBACK)
+        monitor.record(fallback, HealthOutcome.RATE_LIMIT, retryAfterMillis = 45_000)
+        assertEquals(SourceHealth.RateLimited(clock.nowMillis() + 45_000), monitor.health(fallback))
+        clock.advanceBy(45_000)
+        assertEquals(SourceHealth.Healthy, monitor.health(fallback))
+
+        monitor.record(fallback, HealthOutcome.RATE_LIMIT, retryAfterMillis = 3_600_000)
+        assertEquals(SourceHealth.RateLimited(clock.nowMillis() + 600_000), monitor.health(fallback), "capped")
+    }
+
+    @Test
+    fun `without a Retry-After the fallback rests only briefly`() {
+        monitor.usePolicy(fallback, HealthPolicy.FALLBACK)
+        monitor.record(fallback, HealthOutcome.RATE_LIMIT)
+        assertEquals(SourceHealth.RateLimited(clock.nowMillis() + 10_000), monitor.health(fallback))
+    }
+
+    @Test
+    fun `failures during a rate limit's rest don't end it early`() {
+        monitor.record(id, HealthOutcome.RATE_LIMIT, retryAfterMillis = 20_000)
+        monitor.record(id, HealthOutcome.NETWORK_FAILURE)
+        monitor.record(id, HealthOutcome.NETWORK_FAILURE)
+        monitor.record(id, HealthOutcome.NETWORK_FAILURE)
+        assertEquals(SourceHealth.RateLimited(clock.nowMillis() + 20_000), monitor.health(id))
+        assertFalse(monitor.canAttempt(id))
+    }
+
+    @Test
+    fun `a second rate limit never shortens a longer rest`() {
+        monitor.record(id, HealthOutcome.RATE_LIMIT, retryAfterMillis = 60_000)
+        monitor.record(id, HealthOutcome.RATE_LIMIT, retryAfterMillis = 5_000)
+        assertEquals(SourceHealth.RateLimited(clock.nowMillis() + 60_000), monitor.health(id))
+    }
 }

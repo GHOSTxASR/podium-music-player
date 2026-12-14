@@ -42,6 +42,11 @@ interface DeviceSettingsRepository {
 
     fun setOnlineLyrics(enabled: Boolean)
 
+    /** The lyrics libraries the listener has turned off (D-116), by id; online lyrics ask the others. */
+    val lyricsLibrariesOff: StateFlow<Set<String>> get() = NO_LIBRARIES_OFF
+
+    fun setLyricsLibrary(id: String, on: Boolean) {}
+
     /**
      * Typing (D-45): the Podium keyboard, which the Wheel turns into (true), or the phone's own
      * keyboard (false).
@@ -60,6 +65,12 @@ interface DeviceSettingsRepository {
 
     /** Settings ▸ Equaliser ▸ Effect (D-89). */
     fun setSoundEffect(effect: app.podium.player.api.SoundEffect) {}
+
+    /** Settings ▸ ReplayGain (D-112): songs brought to one loudness by their own level tags. */
+    fun setReplayGain(mode: app.podium.player.api.ReplayGainMode) {}
+
+    /** Settings ▸ Bit-perfect to a USB DAC (D-113; Android 14 and later). */
+    fun setBitPerfect(enabled: Boolean) {}
 
     /**
      * Full screen (D-85): Android's status and navigation bars hidden (a swipe from the edge shows
@@ -105,3 +116,5 @@ interface DeviceSettingsRepository {
 
 private val Off: StateFlow<Boolean> = MutableStateFlow(false)
 private val On: StateFlow<Boolean> = MutableStateFlow(true)
+
+private val NO_LIBRARIES_OFF = MutableStateFlow(emptySet<String>())

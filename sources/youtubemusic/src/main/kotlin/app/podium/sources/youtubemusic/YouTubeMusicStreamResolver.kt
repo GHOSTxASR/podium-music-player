@@ -167,8 +167,9 @@ internal open class YouTubeMusicStreamResolver(
         }
         return when (walked) {
             YouTubeStreamWalker.Result.Refused -> FacetResolution.Miss(MissReason.NOT_STREAMABLE)
+            // Not a 429 with a wait of its own: the source's policy decides the rest (briefly, D-111).
             YouTubeStreamWalker.Result.BotCheck ->
-                FacetResolution.Failed(HealthOutcome.RATE_LIMIT, "YouTube asked to confirm this isn't a bot", BOT_CHECK_REST_MS)
+                FacetResolution.Failed(HealthOutcome.RATE_LIMIT, "YouTube asked to confirm this isn't a bot")
             else -> fallback.takeIf { it !is FacetResolution.Resolved } ?: FacetResolution.Miss(MissReason.NOT_STREAMABLE)
         }
     }
@@ -190,7 +191,9 @@ internal open class YouTubeMusicStreamResolver(
             expiresAtMillis = stream.expiresAtMillis,
             headers = mapOf("User-Agent" to stream.userAgent),
             sourceId = sourceId,
-            cacheKey = "${track.id.value}|${stream.itag}",
+            // The same format of the same song is the same file; its size tells a re-encode apart.
+            cacheKey = "${track.id.value}|${stream.itag}|${YouTubeStreamWalker.clenOf(stream.url) ?: stream.contentLength ?: 0}",
+            cacheable = (YouTubeStreamWalker.clenOf(stream.url) ?: stream.contentLength) != null,
         )
         return FacetResolution.Resolved(PlaybackTarget.DirectStream(trackId = track.id, media = media))
     }
@@ -238,7 +241,8 @@ internal open class YouTubeMusicStreamResolver(
                 // Asked as the app the stream was handed to, when it says (D-97).
                 headers = PlayerIdentities.of(streamUrl)?.let { mapOf("User-Agent" to it.userAgent) }.orEmpty(),
                 sourceId = sourceId,
-                cacheKey = "${track.id.value}|${selectedStream.itag}",
+                cacheKey = "${track.id.value}|${selectedStream.itag}|${YouTubeStreamWalker.clenOf(streamUrl) ?: 0}",
+                cacheable = YouTubeStreamWalker.clenOf(streamUrl) != null,
             )
 
             FacetResolution.Resolved(PlaybackTarget.DirectStream(trackId = track.id, media = media))
@@ -339,9 +343,6 @@ internal open class YouTubeMusicStreamResolver(
         const val MAX_PARALLEL = 2
         const val RECENT_MILLIS = 5 * 60_000L
         const val RECENT_LIMIT = 64
-
-        /** How long the service rests after asking every app to confirm it isn't a bot. */
-        const val BOT_CHECK_REST_MS = 30_000L
 
         /**
          * The stream's bitrate in kbps: the extractor's average bitrate is already in kbps; its

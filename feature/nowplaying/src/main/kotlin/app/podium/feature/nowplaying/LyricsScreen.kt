@@ -46,6 +46,7 @@ import app.podium.core.designsystem.component.Pinwheel
 import app.podium.core.designsystem.theme.PaperColors
 import app.podium.core.designsystem.theme.CarbonColors
 import app.podium.core.designsystem.theme.LocalLyricsBackground
+import app.podium.core.designsystem.theme.LocalLyricsLatin
 import app.podium.core.designsystem.theme.LocalLyricsTheme
 import app.podium.core.designsystem.theme.LyricsBackground
 import app.podium.core.designsystem.theme.LyricsTheme
@@ -72,12 +73,17 @@ import app.podium.player.api.AudioPulse
 import app.podium.player.api.PlayIntent
 import app.podium.player.api.PlaybackController
 import app.podium.player.api.PlaybackStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 
 /** Where the lyrics screen gets its words (the app's lyrics repository behind it). */
 interface LyricsGateway {
     val attribution: LyricsAttribution
+
+    /** Where the song's details go when the listener agrees (D-11): a service, or the libraries chosen in Settings (D-116). */
+    val sentTo: String get() = attribution.name
     suspend fun lyrics(request: LyricsRequest): LyricsResult
 
     /** The listener agreed to send song details to the lyrics service (D-11). */
@@ -114,15 +120,22 @@ fun LyricsScreen(controller: PlaybackController, gateway: LyricsGateway, pulse: 
     val snapshot by controller.snapshot.collectAsStateWithLifecycle()
     val item = snapshot.item
     val haptics = rememberPodiumHaptics()
-    val request = remember(item?.trackId, item?.title, item?.artistDisplay) {
-        // A live station isn't a song: nothing to look up (D-90).
-        item?.takeIf { it.kind != MediaKind.LIVE }?.let { LyricsRequest(it.trackId.value, it.title, it.artistDisplay, it.albumTitle, it.durationMs) }
+    val request = remember(item?.trackId, item?.title, item?.artistDisplay, item?.kind) {
+        // A live station isn't a song (D-90), and a video asks for no lyrics at all (D-116): nothing to look up.
+        item?.takeIf { it.kind != MediaKind.LIVE && !it.kind.isVideo() }?.let { LyricsRequest(it.trackId.value, it.title, it.artistDisplay, it.albumTitle, it.durationMs) }
     }
     var reload by remember { mutableIntStateOf(0) }
     var result by remember(request) { mutableStateOf<LyricsResult?>(null) }
-    LaunchedEffect(request, reload) {
+    // Lyrics in Latin letters (D-116): worked out once per song, off the main thread; per line, the
+    // line's own words, shown beneath its Latin letters.
+    val latinOn = LocalLyricsLatin.current
+    var originals by remember(request) { mutableStateOf<List<String?>>(emptyList()) }
+    LaunchedEffect(request, reload, latinOn) {
         result = null
-        result = request?.let { gateway.lyrics(it) }
+        val found = request?.let { gateway.lyrics(it) }
+        val latin = if (latinOn && found is LyricsResult.Found) withContext(Dispatchers.Default) { inLatinLetters(found.lyrics) } else null
+        originals = latin?.originals.orEmpty()
+        result = if (latin != null && found is LyricsResult.Found) found.copy(lyrics = latin.latin) else found
     }
     // The lyrics service asked Podium to wait (D-84): it asks again by itself once the wait is over.
     LaunchedEffect(result) {
@@ -294,10 +307,11 @@ fun LyricsScreen(controller: PlaybackController, gateway: LyricsGateway, pulse: 
             when {
                 item == null -> Message("Nothing playing", "Choose a song, then open its lyrics.", ink, quiet)
                 item.kind == MediaKind.LIVE -> Message("Live radio", "A station plays many songs, so it has no lyrics here. Choose a song to see its words.", ink, quiet)
+                item.kind.isVideo() -> Message("Videos play without lyrics", "Podium looks up words for songs only. Play the song itself to see its words.", ink, quiet)
                 result == null -> Finding(ink, quiet)
                 result == LyricsResult.NeedsConsent -> Message(
                     "Find lyrics online?",
-                    "Podium sends the song title, artist, album and length to ${gateway.attribution.name}. Press Center to allow. Menu goes back.",
+                    "Podium sends the song title, artist, album and length to ${gateway.sentTo}. Press Center to allow. Menu goes back.",
                     ink,
                     quiet,
                 )
@@ -333,7 +347,7 @@ fun LyricsScreen(controller: PlaybackController, gateway: LyricsGateway, pulse: 
                 lyrics == Lyrics.Instrumental && orb.always -> OrbStage(controller, pulse, orb, advancing, following = true, paper, "Instrumental", page = {})
                 lyrics == Lyrics.Instrumental -> Message("Instrumental", "This song has no words.", ink, quiet)
                 else -> OrbStage(controller, pulse, orb, advancing, following = lyrics is Lyrics.Synced && following, paper, caption = null) { swell ->
-                    Lyric(lines.getOrElse(index) { "" }, ink, quiet, if (lyrics is Lyrics.Synced) shown else Int.MAX_VALUE, swell)
+                    Lyric(lines.getOrElse(index) { "" }, ink, quiet, if (lyrics is Lyrics.Synced) shown else Int.MAX_VALUE, swell, under = originals.getOrNull(index))
                 }
             }
             if (details && item != null) {
@@ -346,10 +360,11 @@ fun LyricsScreen(controller: PlaybackController, gateway: LyricsGateway, pulse: 
                         // Most lyrics time whole lines: the words' pace inside a line is then Podium's estimate.
                         if (lyrics is Lyrics.Synced && lyrics.lines.getOrNull(index)?.let(WordTiming::isEstimated) == true) append(". Words paced to the line")
                         if (lyrics is Lyrics.Synced && !following) append(". Center returns to the music")
+                        if (originals.getOrNull(index) != null) append(". Latin letters worked out by Podium")
                     }
                     PodiumText(note, PodiumTheme.type.footnote, quiet, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                     if (result is LyricsResult.Found) {
-                        PodiumText("Lyrics from ${gateway.attribution.name}", PodiumTheme.type.footnote, quiet, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        PodiumText("Lyrics from ${(result as LyricsResult.Found).provider.name}", PodiumTheme.type.footnote, quiet, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -364,7 +379,7 @@ fun LyricsScreen(controller: PlaybackController, gateway: LyricsGateway, pulse: 
  * (only before the song's first line), a quiet ellipsis waits.
  */
 @Composable
-private fun Lyric(text: String, color: Color, quiet: Color, shown: Int, swell: () -> Float = { 0f }) {
+private fun Lyric(text: String, color: Color, quiet: Color, shown: Int, swell: () -> Float = { 0f }, under: String? = null) {
     val measurer = rememberTextMeasurer(cacheSize = 64)
     val base = PodiumTheme.type.title
     val typeface = LocalLyricsTypeface.current
@@ -389,8 +404,10 @@ private fun Lyric(text: String, color: Color, quiet: Color, shown: Int, swell: (
         // Generous margins: the words never touch the edge of the display.
         val marginX = maxWidth * 0.09f
         val marginY = maxHeight * 0.12f
+        // The line's own words, under its Latin letters (D-116), take the foot of the page.
+        val underBand = if (under != null) maxHeight * UNDER_SHARE else 0.dp
         val widthPx = with(density) { (maxWidth - marginX * 2).toPx() }
-        val heightPx = with(density) { (maxHeight - marginY * 2).toPx() }
+        val heightPx = with(density) { (maxHeight - marginY * 2 - underBand).toPx() }
         val maxFont = with(density) { (maxHeight * 0.16f).coerceAtMost(64.dp).toPx() }
         val minFont = with(density) { 20.sp.toPx() }
         val layout = remember(text, widthPx, heightPx, style) {
@@ -425,6 +442,17 @@ private fun Lyric(text: String, color: Color, quiet: Color, shown: Int, swell: (
                 }
                 if (waiting) drawText(dots, topLeft = Offset((size.width - dots.size.width) / 2f, (size.height - dots.size.height) / 2f))
             }
+        }
+        if (under != null) {
+            val face = remember(under, typeface) { typeface.familyFor(under) }
+            PodiumText(
+                under,
+                PodiumTheme.type.body.copy(fontFamily = face),
+                quiet,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = marginX, vertical = marginY * 0.6f),
+            )
         }
     }
 }
@@ -471,6 +499,27 @@ internal fun lyricInverted(background: LyricsBackground, continuous: Boolean, ha
     else -> hasLines && index % 2 == 1
 }
 private const val WORD_FADE_MS = 140
+
+/** How much of the page the line's own words take under its Latin letters (D-116). */
+private const val UNDER_SHARE = 0.2f
+
+/** A music video or any other video: it asks for no lyrics (D-116). */
+private fun MediaKind.isVideo(): Boolean = this == MediaKind.MUSIC_VIDEO || this == MediaKind.VIDEO
+
+/**
+ * [lyrics] in Latin letters (D-116) by the phone's own romaniser, or null when nothing in them needs
+ * it or the phone can't do it. A song with kana anywhere is Japanese, so its kanji aren't read as Chinese.
+ */
+private fun inLatinLetters(lyrics: Lyrics): LatinLyrics.Shown? = runCatching {
+    val texts = when (lyrics) {
+        is Lyrics.Synced -> lyrics.lines.map { it.text }
+        is Lyrics.Plain -> lyrics.lines
+        Lyrics.Instrumental -> return@runCatching null
+    }
+    if (texts.none(Romaniser::needs)) return@runCatching null
+    val japanese = Romaniser.japanese(texts)
+    LatinLyrics.of(lyrics) { Romaniser.romanise(it, japanese) }.takeIf { shown -> shown.originals.any { it != null } }
+}.getOrNull()
 
 /** How much a strong bass hit swells the lyric (D-82): under two percent, felt more than seen. */
 private const val SWELL_SCALE = 0.018f

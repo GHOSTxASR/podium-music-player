@@ -13,6 +13,8 @@ dependencies {
     // Custom sources (D-91) may hand over a DASH manifest (one lossless representation, say).
     implementation(libs.media3.exoplayer.dash)
     api(libs.media3.session)
+    // The stream cache (D-111) is the app's to keep, one per process: PlaybackDependencies hands it over.
+    api(libs.media3.datasource)
     implementation(libs.media3.common)
     implementation(libs.kotlinx.coroutines.guava)
     implementation(libs.androidx.core.ktx)

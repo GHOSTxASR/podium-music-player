@@ -5,7 +5,7 @@
 ## 1. Hard rules
 1. **No secrets in the client or the repo.** Launch sources need none. Signing keys and any future tokens come from environment variables / local files that are gitignored (`.gitignore` covers `*.jks`, `*.keystore`, `keystore.properties`, `.env*`, `local.properties`).
 2. **Stream resolution & DRM boundaries (D-48).** Under D-48, Podium is a sideloaded personal music player. Direct stream resolution (using client-identity rotation, signature/n-parameter deobfuscation, and PoToken generation comparable to BitChord) is permitted and required for YouTube Music streaming. The former "stream-unlock boundary" is revoked. Podium still strictly avoids Widevine DRM cracking, paid subscription cracking, or arbitrary local filesystem overwriting. Unofficial sources are marked with `UNOFFICIAL_API`.
-3. **No analytics or crash SDKs** (D-12). No data leaves the device except requests to sources the user configured, artwork hosts those sources reference, and LRCLIB after consent (D-11).
+3. **No analytics or crash SDKs** (D-12). No data leaves the device except requests to sources the user configured, artwork hosts those sources reference, the lyrics libraries after consent (D-11, D-116), GitHub for Podium's own updates (§12), and a public playlist's page when the listener imports its link (§13).
 
 ## 2. Threat model (STRIDE, condensed)
 | Asset | Threat | Mitigation |
@@ -48,8 +48,8 @@ No location, contacts, microphone, or phone permissions.
 
 ## 5. Privacy
 **Data Podium stores (all on device):** library metadata, likes, playlists, play history (with formats), queue, search history (can be disabled), lyrics cache, downloads, preferences, encrypted credentials, diagnostic log (rolling, no content in release).
-**Data that leaves the device:** requests to configured sources (which receive what any client sends them: queries, play/scrobble events if enabled, stars); artwork fetches; LRCLIB lookups (title, artist, album, duration) only after consent; Audius requests include `app_name=Podium`.
-**User controls:** clear history, clear search history, disable search history, revoke LRCLIB consent, remove sources (and their cached metadata), export library (JSON: likes, playlists, history), delete all data.
+**Data that leaves the device:** requests to configured sources (which receive what any client sends them: queries, play/scrobble events if enabled, stars); artwork fetches; lyrics lookups (title, artist, album, duration) to the lyrics libraries left on, only after consent (D-116); Audius requests include `app_name=Podium`.
+**User controls:** clear history, clear search history, disable search history, revoke online lyrics consent, turn each lyrics library off, remove sources (and their cached metadata), export library (JSON: likes, playlists, history), delete all data.
 **Privacy notice** (Phase 12) mirrors this section in plain language and is reachable from About and onboarding.
 
 ## 6. Dependency & supply-chain hygiene
@@ -91,12 +91,13 @@ Scope: `sources:youtubemusic`, `player:remote`, the sign-in WebView, the online 
 | Expiry / revocation | a refused account call (401/403, `logged_in = 0`) deletes the session and shows "sign-in expired"; sign-out wipes the account's online rows, then the session | OK (tests) |
 | Sign-in that doesn't finish | D-73: a check that fails, is cancelled, or can't seal the session leaves the account as it was (never "signing in" with nothing running) and keeps nothing; a failed check is never repeated automatically | Fixed (tests) |
 | Account isolation | online rows keyed by `ytm-<sha-256 prefix>`; likes cache per account with a write counter against stale refreshes | OK (tests) |
+| Account playlists (D-115, 2026-12-14) | Podium changes the account's playlists only for an online playlist the listener turned Sync on for, or an account playlist they chose to keep in sync: create (always private), add, remove, rename, with the requests YouTube Music's own page sends, to music.youtube.com, signed in; never delete. A tie remembers its account and writes nothing while another is signed in. Kept in `playlist-sync.json` in the app's files: each playlist's account copy id, the account key, song ids and names, no session | OK (tests) |
 | WebView | JavaScript (required by the page) but no file/content access, no mixed content, no geolocation, no new windows, safe browsing, SSL errors cancel, navigation allow-list, all web state wiped before and after; **`FLAG_SECURE` added in this audit**. D-73: a stopped page, a load or certificate error and a crashed renderer are told to the listener with Start over (debug builds log only the stopped host, never a path or query); Start over waits for the cookie wipe before loading | Fixed |
 | Logs | no URLs, headers, cookies, account names or song titles in logs; transport exceptions reduced to class names; debug `remote-probe` prints shapes and counts | OK |
 | Exported components | `MainActivity` (launcher; debug commands only in debug builds — release has a no-op); `PlaybackService` (media library service: other apps get read-only commands, custom commands only for Podium's own package); `MediaSessionAccessService` (guarded by `BIND_NOTIFICATION_LISTENER_SERVICE`, handles no notifications); `WebSignInActivity` not exported | OK |
 | Cleartext | `usesCleartextTraffic=false` again (the LAN exception left with OpenSubsonic) | OK |
 | Backup | `allowBackup=false` | OK |
-| Lyrics | title, artist, album and length sent to LRCLIB only after consent (D-11); https only; bounded answers; cache keys are hashes | OK |
+| Lyrics | title, artist, album and length sent only after consent (D-11) to the lyrics libraries left on in Settings (D-116): lrc.red, lyrics-api.binimum.org (and the https TTML document its answer names), lyrics-api.boidu.dev, the four LyricsPlus mirrors, unison.boidu.dev, lrclib.net, mobileservice.kugou.com and lyrics.kugou.com; consent given for LRCLIB alone is asked again; https only; bounded answers; TTML read with a hardened parser (no DTDs or external entities); each answer checked against the song before it's shown; videos send nothing; Latin letters worked out on the phone; cache keys are hashes | OK |
 | Background picture | system photo picker, no storage permission; only the URI is stored; persisted read access released when replaced; an unreadable picture falls back silently (log: exception class only) | OK |
 | Repository | no API keys, tokens, cookies, signing keys, local paths with secrets, personal data or databases in the tree or history; test values are invented (`sapi-secret/123`) | OK |
 | Remaining risks | the unofficial basis (D-19) can change without notice; a WebView session grants Podium the account's YouTube Music session (necessary for the library — documented to the listener: "You sign in on the service's own page. Podium never sees your password."); debug builds accept debug intents from any app on the device | Accepted |
@@ -136,7 +137,10 @@ Scope: `sources:youtubemusic`, `player:remote`, the sign-in WebView, the online 
   web key (the one its pages send; not a secret). Tokens are bound to the guest visitor id or a
   video, never to the listener.
 - **Logged.** Debug builds only (`PodiumStreams`, `PodiumScripts`, `PodiumPage`): app names, codes, times, and the
-  solver's error class and JavaScript message. Never an address, a cookie or a visitor id.
+  solver's error class and JavaScript message. Never an address, a cookie or a visitor id. Playback's
+  own (issue #22, D-111): `PodiumPlayback` (each load's domain, app and format, the range, sizes,
+  speeds, errors by kind and HTTP code), `PodiumHealth` (each outcome recorded against a source and
+  what it did) and `PodiumNetwork` (Wi-Fi or mobile, validated or not). Never an address either.
 
 ## 12. Podium's own updates (D-99, 2026-10-26)
 
@@ -151,3 +155,18 @@ Scope: `sources:youtubemusic`, `player:remote`, the sign-in WebView, the online 
 - **What's kept.** One preferences file: when it last checked, GitHub's last answer, the ignored
   version, when to offer again, and whether to check by itself. The download stays in the app's
   cache until the next.
+
+## 13. Playlist import (D-114, 2026-12-14)
+
+- **What's fetched.** Only when the listener imports a Spotify link: the public embed page Spotify
+  serves anyone (`open.spotify.com/embed/playlist/<id>`), and for a short link the page it leads to.
+  https only (a pasted `http://` link is asked over https), to `*.spotify.com`, `spotify.link`,
+  `spotify.app.link` and `spoti.fi` only; every redirect hop is checked; at most 4 MB read. Asked as
+  Podium (`Podium/<version>`), with no cookies and nothing about the listener; Spotify's private API
+  is never used, with or without a login. Nothing of the answer is logged.
+- **Files.** A file to import is read once through the system's picker (no storage permission);
+  Spotify's data-download zip is copied to the app's cache to be read, and deleted after. An export is written
+  only to the file the listener names in the system's picker.
+- **What's kept.** Where each imported playlist came from (`playlist-origins-local.txt`,
+  `playlist-origins-online.txt` in the app's files): a Spotify playlist id or a file's name, beside
+  Podium's playlist id, so importing it again adds to the same playlist.

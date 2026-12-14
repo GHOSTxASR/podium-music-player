@@ -125,6 +125,12 @@ enum class Recovery {
 
     /** The song can't play: the next one starts in a moment. */
     SKIPPING,
+
+    /**
+     * The music source can't be reached for now (no network, a timeout, a server error or a rate
+     * limit): the player keeps trying the same song where it was (D-111).
+     */
+    RECONNECTING,
 }
 
 /** Remote playback as the UI shows it, provider-neutral (YOUTUBE_MUSIC_ARCHITECTURE.md §8.4). */

@@ -39,7 +39,7 @@ fun OnlineScreen(place: OnlinePlace, repository: OnlineRepository, actions: Onli
         OnlinePlace.Explore -> OnlineExploreScreen(repository, navigate)
         OnlinePlace.Search -> OnlineSearchScreen(repository, actions, navigate)
         OnlinePlace.Liked -> OnlineLikedScreen(repository, actions, navigate)
-        OnlinePlace.Playlists -> OnlinePlaylistsScreen(repository, navigate)
+        OnlinePlace.Playlists -> OnlinePlaylistsScreen(repository, actions, navigate)
         OnlinePlace.Radio -> OnlineRadioScreen(repository, actions)
         OnlinePlace.LiveRadio -> OnlineLiveRadioScreen(repository, navigate)
         is OnlinePlace.LiveGenre -> OnlineLiveGenreScreen(place.name, repository, actions, navigate)

@@ -38,4 +38,7 @@ interface MusicSource {
      * history. Read from the account; never synced into the local library (D-34).
      */
     val accountLibrary: AccountLibraryFacet? get() = null
+
+    /** The online account's own playlists, written (D-115); null where the source can't change them. */
+    val accountPlaylists: AccountPlaylistsFacet? get() = null
 }

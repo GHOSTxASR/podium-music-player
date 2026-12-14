@@ -48,6 +48,12 @@ data class PlayableMedia(
     val sourceId: SourceId,
     /** Stable across URL refreshes so caches don't fragment: "<trackId>|<tierKey>". */
     val cacheKey: String,
+    /**
+     * One whole file whose bytes never change under [cacheKey], so the player may keep what it has
+     * fetched while the song plays and read it again rather than fetch it again (a retry, a seek back,
+     * the song again soon; D-111). Never set for a live stream or a manifest.
+     */
+    val cacheable: Boolean = false,
 ) {
     fun isUsableAt(nowMillis: Long, marginMillis: Long = EXPIRY_MARGIN_MILLIS): Boolean =
         expiresAtMillis == null || expiresAtMillis - marginMillis > nowMillis

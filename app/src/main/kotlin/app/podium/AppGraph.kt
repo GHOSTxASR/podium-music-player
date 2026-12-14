@@ -139,9 +139,11 @@ class AppGraph(val context: Context) {
 
     init {
         BuildConfigFlags.checkMirror = BuildConfig.DEBUG
-        installDebugDiagnostics()
+        installDebugDiagnostics(this)
         registry.register(localSource)
         registry.register(youtubeMusic)
+        // Every online song plays from it or falls back to it: never benched for failures (D-111, issue #22).
+        health.usePolicy(youtubeMusic.descriptor.id, app.podium.sources.api.HealthPolicy.FALLBACK)
         buildVariantSources(context).forEach { registry.register(it) }
         sourceSettings.apply()
         RetiredSources.cleanUp(context, credentials)
@@ -174,6 +176,25 @@ class AppGraph(val context: Context) {
     /** ONLINE's own library: liked songs, playlists, history (D-34), per account (D-38). */
     val onlineStore = OnlineLibraryStore(database)
     val online = OnlineMusicRepository(registry, health, onlineStore, catalog, appScope)
+
+    /**
+     * Playlists in from files and Spotify links, and out as M3U or CSV (D-114): each song found in the
+     * world its playlist is in (D-34), the phone's music or the online catalogue.
+     */
+    /** ONLINE's playlists kept in step with the signed-in account's (D-115). */
+    val playlistSync = app.podium.transfer.OnlinePlaylistSync(context, appScope, registry, onlineStore).also { it.start() }
+
+    val transfer = app.podium.transfer.PlaylistTransfer(
+        context = context,
+        scope = appScope,
+        library = library,
+        local = playlists,
+        online = online,
+        catalogue = {
+            registry.ordered(app.podium.sources.api.MusicEnvironment.ONLINE).firstNotNullOfOrNull { s -> s.catalog?.let { s.descriptor.id to it } }
+        },
+        userAgent = PODIUM_USER_AGENT,
+    )
 
     /** Settings ▸ YouTube Music: the account, the app that plays, and how hand-off behaves. */
     val onlineService = AppOnlineServiceSettings(this)
@@ -243,12 +264,32 @@ class AppGraph(val context: Context) {
         if (power.value == Power.BOOTING) power.value = Power.ON
     }
 
+    private val lyricsHttp = app.podium.core.lyrics.UrlConnectionLyricsHttp(LYRICS_USER_AGENT)
+
     /**
-     * Lyrics (LYRICS_ARCHITECTURE.md): LRCLIB by the song's metadata, only with the listener's consent
-     * (D-11), kept in the app's cache directory.
+     * The lyrics libraries (D-116), as AETHER and BitChord ask them: those that time words first (Apple's
+     * timings through lrc.red, BiniLyrics and BetterLyrics, then LyricsPlus and Unison), then those that
+     * time lines (LRCLIB, KuGou). All are asked at once and the best answer kept.
+     */
+    private val lyricsLibraries: List<app.podium.core.lyrics.LyricsProvider> = listOf(
+        app.podium.core.lyrics.LrcRed(lyricsHttp),
+        app.podium.core.lyrics.BiniLyrics(lyricsHttp),
+        app.podium.core.lyrics.BetterLyrics(lyricsHttp),
+        app.podium.core.lyrics.LyricsPlus(lyricsHttp),
+        app.podium.core.lyrics.Unison(lyricsHttp),
+        app.podium.core.lyrics.LrclibProvider(lyricsHttp),
+        app.podium.core.lyrics.KuGou(lyricsHttp),
+    )
+
+    /** Every library, in the order its answer is preferred, for Settings ▸ Lyrics libraries. */
+    val lyricsLibraryChoices = lyricsLibraries.map { app.podium.feature.settings.LyricsLibraryChoice(it.id, it.attribution.name) }
+
+    /**
+     * Lyrics (LYRICS_ARCHITECTURE.md): the libraries above by the song's metadata, only with the
+     * listener's consent (D-11) and only those left on (D-116), kept in the app's cache directory.
      */
     val lyrics = app.podium.core.lyrics.LyricsRepository(
-        provider = app.podium.core.lyrics.LrclibProvider(app.podium.core.lyrics.UrlConnectionLyricsHttp(LYRICS_USER_AGENT)),
+        provider = app.podium.core.lyrics.LyricsChain({ lyricsLibraries.filter { it.id !in deviceSettings.lyricsLibrariesOff.value } }),
         cache = app.podium.core.lyrics.FileLyricsCache(java.io.File(context.cacheDir, "lyrics")),
         consent = { deviceSettings.onlineLyrics.value },
     )
@@ -261,6 +302,10 @@ class AppGraph(val context: Context) {
 
     val lyricsGateway = object : app.podium.feature.nowplaying.LyricsGateway {
         override val attribution get() = lyrics.attribution
+        override val sentTo: String get() {
+            val on = lyricsLibraries.filter { it.id !in deviceSettings.lyricsLibrariesOff.value }
+            return if (on.size == 1) on[0].attribution.name else "the lyrics libraries chosen in Settings"
+        }
         override suspend fun lyrics(request: app.podium.core.lyrics.LyricsRequest) =
             debugLyrics.value?.invoke(request) ?: this@AppGraph.lyrics.lyrics(request)
         override fun allow() = deviceSettings.setOnlineLyrics(true)
@@ -360,6 +405,8 @@ class AppGraph(val context: Context) {
         override val recommendations = this@AppGraph.recommendations
         override val equivalence = this@AppGraph.equivalence
         override val streamProviders = this@AppGraph.customSources
+        override val streamCache by lazy { app.podium.player.service.StreamCache.create(context) }
+        override val networkChanges get() = app.podium.player.service.NetworkChanges.of(context)
         override suspend fun playedSince(sinceMillis: Long) = onlineStore.playedSince(sinceMillis)
 
         override fun sessionActivity(context: Context): PendingIntent = PendingIntent.getActivity(
@@ -374,4 +421,5 @@ class AppGraph(val context: Context) {
 enum class Power { OFF, BOOTING, ON }
 
 /** LRCLIB asks clients to name themselves. */
-private val LYRICS_USER_AGENT = "Podium/${BuildConfig.VERSION_NAME} (Android music player)"
+private val PODIUM_USER_AGENT = "Podium/${BuildConfig.VERSION_NAME} (Android music player)"
+private val LYRICS_USER_AGENT = PODIUM_USER_AGENT

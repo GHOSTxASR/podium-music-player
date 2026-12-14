@@ -44,6 +44,7 @@ One process. Components share one `AppGraph` (ADR-009). The playback service is 
 | `sources:*` adapters | `sources:api`, `core:network`, `core:model` | Room, UI, other adapters |
 | `player:service` | `player:api`, Media3, `sources:api`, `downloads` (read index), `core:database` | features |
 | `player:api`, `sources:api`, `core:model`, `core:common` | Kotlin stdlib, coroutines, serialization | **anything Android** |
+| `core:transfer` (playlist import and export, D-114; online playlists kept in sync, D-115) | `sources:api`, `core:model`, `core:common`, serialization | **anything Android**: the app brings the files, the network and the playlist shelves |
 
 Enforced by Gradle module boundaries + a `dependency-guard`-style test listing allowed edges.
 
@@ -190,7 +191,7 @@ sealed interface PodiumError {
 
 ## 11. Configuration
 
-- No secrets in the client. Launch sources need none (Audius: `app_name`; LRCLIB: User-Agent).
+- No secrets in the client. Launch sources need none (Audius: `app_name`; the lyrics libraries: User-Agent).
 - `BuildConfig` fields: `USER_AGENT = "Podium/<version> (Android; +<project-url>)"`, feature flags for unfinished phases (compile-time, removed before release).
 - Local developer config in `local.properties` (gitignored); release signing via environment variables in CI.
 

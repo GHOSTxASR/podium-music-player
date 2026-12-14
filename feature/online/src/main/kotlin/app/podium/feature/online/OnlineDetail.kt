@@ -13,8 +13,10 @@ import app.podium.core.designsystem.component.ListInputEffect
 import app.podium.core.designsystem.component.LoadingScreen
 import app.podium.core.designsystem.component.LocalRowPadding
 import app.podium.core.designsystem.component.LocalScreenInsets
+import app.podium.core.designsystem.component.MenuAction
 import app.podium.core.designsystem.component.MenuPreview
 import app.podium.core.designsystem.component.MenuRow
+import app.podium.core.designsystem.component.MenuSpec
 import app.podium.core.designsystem.component.TrackRow
 import app.podium.core.designsystem.symbol.PodiumSymbol
 import app.podium.core.designsystem.theme.PodiumTheme
@@ -27,6 +29,7 @@ import app.podium.sources.api.AlbumSummary
 import app.podium.sources.api.ArtistSummary
 import app.podium.sources.api.PlaylistSummary
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 private sealed interface ArtistRow {
     data object Header : ArtistRow
@@ -161,6 +164,7 @@ private sealed interface CollectionRow {
     data object Play : CollectionRow
     data object Shuffle : CollectionRow
     data object Save : CollectionRow
+    data object SyncHere : CollectionRow
     data class Song(val track: Track, val index: Int) : CollectionRow
 }
 
@@ -183,6 +187,8 @@ fun OnlineCollectionScreen(place: OnlinePlace.Collection, repository: OnlineRepo
         if (d == null) emptyList()
         else listOf(CollectionRow.Header) + listOfNotNull(artist) +
             (if (playable.isNotEmpty()) listOf(CollectionRow.Play, CollectionRow.Shuffle, CollectionRow.Save) else emptyList()) +
+            // The account's own playlist can be kept here too, in step with it (D-115).
+            (if (d.ownedByAccount && !d.summary.isAlbum && actions.canSyncPlaylists) listOf(CollectionRow.SyncHere) else emptyList()) +
             d.tracks.mapIndexed { i, t -> CollectionRow.Song(t, i) }
     }
     val focus = rememberFocusListState("online-collection:${place.id.value}")
@@ -194,6 +200,12 @@ fun OnlineCollectionScreen(place: OnlinePlace.Collection, repository: OnlineRepo
             CollectionRow.Play -> actions.playCollection(playable, 0, label, place.id)
             CollectionRow.Shuffle -> actions.playCollection(playable, 0, label, place.id, shuffle = true)
             CollectionRow.Save -> showAddToPlaylist(overlayHost, playable, repository, scope, navigate = navigate)
+            CollectionRow.SyncHere -> scope.launch {
+                when (val kept = actions.syncPlaylistHere(place.id)) {
+                    is SyncedHere.Ok -> navigate(OnlinePlace.MyPlaylist(kept.id, kept.name))
+                    is SyncedHere.Failed -> overlayHost.show(MenuSpec(kept.reason, listOf(MenuAction("OK") {})))
+                }
+            }
             is CollectionRow.Song -> playable.indexOfFirst { it.id == row.track.id }.takeIf { it >= 0 }?.let { actions.playCollection(playable, it, label, place.id) }
             else -> Unit
         }
@@ -224,6 +236,7 @@ fun OnlineCollectionScreen(place: OnlinePlace.Collection, repository: OnlineRepo
                 CollectionRow.Play -> "play"
                 CollectionRow.Shuffle -> "shuffle"
                 CollectionRow.Save -> "save"
+                CollectionRow.SyncHere -> "sync-here"
                 is CollectionRow.Song -> "${it.track.id.value}#${it.index}"
             }
         },
@@ -255,6 +268,7 @@ fun OnlineCollectionScreen(place: OnlinePlace.Collection, repository: OnlineRepo
             CollectionRow.Play -> MenuRow("Play", focused, leading = PodiumSymbol.Play, showChevron = false)
             CollectionRow.Shuffle -> MenuRow("Shuffle", focused, leading = PodiumSymbol.Shuffle, showChevron = false)
             CollectionRow.Save -> MenuRow("Add all to a playlist", focused, leading = PodiumSymbol.Queue, showChevron = false)
+            CollectionRow.SyncHere -> MenuRow("Keep in sync on this phone", focused, showChevron = true)
             is CollectionRow.Song -> OnlineTrackRow(row.track, focused, liked = row.track.id in likedIds)
         }
     }
