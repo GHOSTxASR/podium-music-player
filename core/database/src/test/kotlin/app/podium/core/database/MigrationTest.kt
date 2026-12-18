@@ -225,6 +225,32 @@ class MigrationTest {
         assertTrue(File(file.parentFile, "${file.name}.bak-v5").isFile, "the v5 file was copied aside before migrating")
     }
 
+    @Test
+    fun `a v6 database opens on v7 with added_at ready and updated on next sync`() = runTest {
+        val file = context.getDatabasePath(PodiumDatabase.FILE_NAME)
+        file.delete()
+        val local = TrackMapping.toEntity(song("Coastline"), inLibrary = true, now = 1)
+        createFromSchema(file, 6) { c ->
+            c.execSQL("INSERT INTO source_account (id, display_name, last_sync_at) VALUES ('local', 'This phone', 1)")
+            insertTrack(c, local, inLibrary = true)
+            c.execSQL("INSERT INTO liked_track (track_id, liked_at, sync_state) VALUES ('local|coastline', 5, 'LOCAL_ONLY')")
+        }
+
+        val db = PodiumDatabase.create(context)
+        try {
+            val store = LibraryStore(db)
+            val before = store.track(TrackId("local|coastline"))!!
+            assertEquals("Coastline", before.title)
+            assertEquals(null, before.addedAtMs)
+            val synced = store.sync(Local, "This phone", listOf(song("Coastline").copy(addedAtMs = 1_700_000_000_000L)), emptyMap())
+            assertEquals(1, synced.updated)
+            assertEquals(1_700_000_000_000L, store.track(TrackId("local|coastline"))!!.addedAtMs)
+        } finally {
+            db.close()
+        }
+        assertTrue(File(file.parentFile, "${file.name}.bak-v6").isFile, "the v6 file was copied aside before migrating")
+    }
+
     private fun insertTrack(c: androidx.sqlite.SQLiteConnection, song: TrackEntity, inLibrary: Boolean) {
         c.prepare(
             "INSERT INTO track (id, source_id, source_track_id, title, title_sort, artist_display, artist_id, artists_json, album_id, " +

@@ -71,7 +71,7 @@ import app.podium.core.interaction.WheelContext
 import app.podium.core.interaction.rememberFocusListState
 import app.podium.core.interaction.rememberPodiumHaptics
 
-private enum class SettingsRow { Appearance, PodiumSpace, FullScreen, TitleBarBattery, NowPlayingLayout, HideNowPlayingTray, Keyboard, MusicFolders, OnlineSources, CustomSources, Autoplay, Recommendations, AvoidRepeats, Crossfade, ReplayGain, BitPerfect, Equalizer, SleepTimer, OnlineLyrics, LyricsLibraries, Haptics, Clicks, StartupSound, SoftwareUpdate }
+private enum class SettingsRow { Appearance, PodiumSpace, FullScreen, TitleBarBattery, NowPlayingLayout, HideNowPlayingTray, Keyboard, MusicFolders, SongsOrder, OnlineSources, CustomSources, Autoplay, Recommendations, AvoidRepeats, Crossfade, ReplayGain, BitPerfect, Equalizer, SleepTimer, OnlineLyrics, LyricsLibraries, Haptics, Clicks, StartupSound, SoftwareUpdate }
 
 /** Settings ▸ Software update (D-99): the version, a check now, and whether Podium checks by itself. */
 interface SoftwareUpdateSettings {
@@ -130,6 +130,7 @@ fun SettingsScreen(
     val titleBarBattery by repository.titleBarBattery.collectAsStateWithLifecycle()
     val folderList by folders.folders.collectAsStateWithLifecycle()
     val selection by folders.selection.collectAsStateWithLifecycle()
+    val songSortOrder by repository.songSortOrder.collectAsStateWithLifecycle()
     val service by onlineService.state.collectAsStateWithLifecycle()
     val effects by repository.effects.collectAsStateWithLifecycle()
     val customList by (customSources?.sources ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<CustomSourceState>()) }).collectAsStateWithLifecycle()
@@ -188,6 +189,17 @@ fun SettingsScreen(
                 repository.setPodiumKeyboard(!podiumKeyboard)
             }
             SettingsRow.MusicFolders -> onMusicFolders()
+            SettingsRow.SongsOrder -> overlay.show(
+                app.podium.core.designsystem.component.MenuSpec(
+                    "Songs order: ${songSortOrder.label}",
+                    app.podium.core.model.SongSortOrder.entries.map { order ->
+                        app.podium.core.designsystem.component.MenuAction(
+                            order.label,
+                            note = if (order == songSortOrder) "Current" else null,
+                        ) { repository.setSongSortOrder(order) }
+                    },
+                ),
+            )
             SettingsRow.OnlineSources -> onOnlineService()
             SettingsRow.CustomSources -> onCustomSources()
             SettingsRow.Autoplay -> {
@@ -322,6 +334,7 @@ fun SettingsScreen(
                     else -> "${songsIncluded(folderList.orEmpty(), selection)} songs"
                 },
             )
+            SettingsRow.SongsOrder -> MenuRow("Songs order", focused, value = songSortOrder.label, showChevron = false)
             SettingsRow.OnlineSources -> MenuRow(service?.name ?: "Online music", focused, value = onlineServiceSummary(service))
             SettingsRow.CustomSources -> MenuRow("Custom sources", focused, value = customSourcesSummary(customList))
             SettingsRow.Autoplay -> MenuRow("Autoplay", focused, value = if (autoplayOn) "On" else "Off", showChevron = false)

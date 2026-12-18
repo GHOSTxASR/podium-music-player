@@ -155,6 +155,7 @@ class LocalMusicSource(context: Context, private val scope: CoroutineScope) : Mu
                     MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.TRACK, MediaStore.Audio.Media.YEAR,
                     MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.SIZE,
                     MediaStore.MediaColumns.RELATIVE_PATH,
+                    MediaStore.Audio.Media.DATE_ADDED, MediaStore.Audio.Media.DATE_MODIFIED,
                 ),
             )
             if (api30) {
@@ -193,6 +194,8 @@ class LocalMusicSource(context: Context, private val scope: CoroutineScope) : Mu
                         bitrate = if (api30) c.int(MediaStore.Audio.Media.BITRATE) else null,
                         sizeBytes = c.long(MediaStore.Audio.Media.SIZE),
                         relativePath = c.string(MediaStore.MediaColumns.RELATIVE_PATH),
+                        dateAddedSec = c.long(MediaStore.Audio.Media.DATE_ADDED)?.takeIf { it > 0L }
+                            ?: c.long(MediaStore.Audio.Media.DATE_MODIFIED)?.takeIf { it > 0L },
                     )
                 }
             }

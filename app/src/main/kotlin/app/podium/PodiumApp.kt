@@ -156,6 +156,7 @@ import app.podium.feature.library.HomeScreen
 import app.podium.feature.library.LibraryIndex
 import app.podium.feature.library.LibraryState
 import app.podium.feature.library.LocalPlaylistPicker
+import app.podium.feature.library.LocalSearchScreen
 import app.podium.feature.library.MusicScreen
 import app.podium.feature.library.NamePlaylistScreen
 import app.podium.feature.library.PlaylistKeys
@@ -237,6 +238,7 @@ import kotlinx.coroutines.launch
 sealed interface Dest {
     data object Home : Dest
     data object Music : Dest
+    data object Search : Dest
     data object CoverFlow : Dest
     data object Albums : Dest
     data object Artists : Dest
@@ -306,7 +308,7 @@ sealed interface Dest {
 }
 
 private val fixedDests = listOf(
-    Dest.Home, Dest.Music, Dest.CoverFlow, Dest.Albums, Dest.Artists, Dest.Songs, Dest.Favorites, Dest.Playlists, Dest.NowPlaying,
+    Dest.Home, Dest.Music, Dest.Search, Dest.CoverFlow, Dest.Albums, Dest.Artists, Dest.Songs, Dest.Favorites, Dest.Playlists, Dest.NowPlaying,
     Dest.UpNext, Dest.Lyrics, Dest.Settings, Dest.Appearance, Dest.DeviceBody, Dest.VirtualDisplay, Dest.Theme, Dest.Font,
     Dest.LyricsFont, Dest.LyricsTheme, Dest.Background, Dest.Finish, Dest.CustomColor, Dest.DisplayColor, Dest.OnlineSources, Dest.OnlineChannel, Dest.Equalizer, Dest.LyricsLibraries,
     Dest.CustomSources, Dest.AddCustomSource,
@@ -360,6 +362,7 @@ private val BackStackSaver = listSaver<SnapshotStateList<Dest>, String>(
 private fun titleOf(dest: Dest, graph: AppGraph): String = when (dest) {
     Dest.Home -> "Podium"
     Dest.Music -> "Music"
+    Dest.Search -> "Search"
     Dest.CoverFlow -> "Cover Flow"
     Dest.Albums -> "Albums"
     Dest.Artists -> "Artists"
@@ -1049,7 +1052,7 @@ private fun Dest.atmosphereLevel(): Float = when (this) {
     Dest.Lyrics -> 0f
     Dest.UpNext -> 0.6f
     Dest.Home, Dest.Music, Dest.CoverFlow -> 0.55f
-    Dest.Albums, Dest.Artists, Dest.Songs, Dest.Favorites, Dest.Playlists, is Dest.Playlist, is Dest.AddSongs,
+    Dest.Search, Dest.Albums, Dest.Artists, Dest.Songs, Dest.Favorites, Dest.Playlists, is Dest.Playlist, is Dest.AddSongs,
     is Dest.Album, is Dest.Artist, is Dest.Online -> 0.4f
     else -> 0.22f
 }
@@ -1116,6 +1119,15 @@ private fun ScreenContent(
             onSourceAction = onSourceAction,
             playlists = graph.playlists,
             onPlaylists = { navigator.push(Dest.Playlists) },
+            onSearch = { navigator.push(Dest.Search) },
+        )
+        Dest.Search -> LocalSearchScreen(
+            repository = graph.library,
+            onPlay = play,
+            onPlayNext = playNext,
+            onAddToQueue = addToQueue,
+            onOpenAlbum = { navigator.push(Dest.Album(it)) },
+            onOpenArtist = { navigator.push(Dest.Artist(it)) },
         )
         Dest.CoverFlow -> CoverFlowScreen(graph.library, onOpen = { navigator.push(Dest.Album(it)) })
         Dest.Albums -> AlbumsScreen(graph.library, onOpen = { navigator.push(Dest.Album(it)) })
@@ -1167,12 +1179,17 @@ private fun ScreenContent(
                 if (!withSongs && navigator.current == Dest.Playlists) navigator.push(Dest.Playlist(id, name))
             },
         )
-        Dest.Songs -> SongsScreen(
-            repository = graph.library,
-            onPlay = { tracks, index -> play(tracks, index, "Songs") },
-            onPlayNext = playNext,
-            onAddToQueue = addToQueue,
-        )
+        Dest.Songs -> {
+            val songSortOrder by settings.songSortOrder.collectAsStateWithLifecycle()
+            SongsScreen(
+                repository = graph.library,
+                onPlay = { tracks, index -> play(tracks, index, "Songs") },
+                onPlayNext = playNext,
+                onAddToQueue = addToQueue,
+                sortOrder = songSortOrder,
+                onSortOrder = settings::setSongSortOrder,
+            )
+        }
         Dest.NowPlaying -> NowPlayingScreen(
             controller,
             graph.volume,

@@ -102,7 +102,11 @@ class PaperLayoutTest {
     }
 
     @Test fun glassSongs() = check("glass-songs", PHONE, DisplayTheme.GLASS, "Songs", previous = { Music() }, focusKey = "Songs") {
-        SongsScreen(Library, onPlay = { _, _ -> }, onPlayNext = {}, onAddToQueue = {})
+        SongsScreen(Library, onPlay = { _, _ -> }, onPlayNext = {}, onAddToQueue = {}, onSortOrder = {})
+    }
+
+    @Test fun carbonSearch() = check("carbon-search", PHONE, DisplayTheme.CARBON, "Search", previous = { Music() }, focusKey = "Search") {
+        LocalSearchScreen(Library, onPlay = { _, _, _ -> }, onPlayNext = {}, onAddToQueue = {}, onOpenAlbum = {}, onOpenArtist = {})
     }
 
     @Test fun carbonCoverFlow() = check("carbon-coverflow", PHONE, DisplayTheme.CARBON, "Cover Flow") { CoverFlowScreen(Library) {} }
@@ -139,7 +143,7 @@ class PaperLayoutTest {
     private fun Home() = HomeScreen(Library, "test://a0", nowPlayingActive = true, {}, {}, {}, {})
 
     @Composable
-    private fun Music() = MusicScreen(Library, NoFavorites, {}, {}, {}, {}, {}, {}, playlists = Playlists)
+    private fun Music() = MusicScreen(Library, NoFavorites, {}, {}, {}, {}, {}, {}, playlists = Playlists, onSearch = {})
 
     private fun check(
         name: String,

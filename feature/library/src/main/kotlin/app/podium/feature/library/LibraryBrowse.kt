@@ -239,7 +239,7 @@ fun AlbumScreen(
     }
 }
 
-private fun albumCount(n: Int) = if (n == 1) "1 album" else "$n albums"
+internal fun albumCount(n: Int) = if (n == 1) "1 album" else "$n albums"
 
 /** Artists, A to Z. */
 @Composable

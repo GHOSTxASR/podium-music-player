@@ -12,14 +12,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.podium.core.designsystem.component.FocusList
 import app.podium.core.designsystem.component.ListInputEffect
 import app.podium.core.designsystem.component.LoadingScreen
+import app.podium.core.designsystem.component.LocalOverlayHost
 import app.podium.core.designsystem.component.LocalScreenInsets
+import app.podium.core.designsystem.component.MenuAction
 import app.podium.core.designsystem.component.MenuPreview
 import app.podium.core.designsystem.component.MenuRow
+import app.podium.core.designsystem.component.MenuSpec
 import app.podium.core.designsystem.component.MessageState
 import app.podium.core.designsystem.component.TrackRow
 import app.podium.core.designsystem.component.formatDuration
 import app.podium.core.designsystem.symbol.PodiumSymbol
 import app.podium.core.interaction.rememberFocusListState
+import app.podium.core.model.LibrarySort
+import app.podium.core.model.SongSortOrder
 import app.podium.core.model.Track
 import app.podium.player.api.FavoritesRepository
 import app.podium.sources.api.CapabilityAction
@@ -101,6 +106,8 @@ fun MusicScreen(
     /** The listener's playlists (D-106); null leaves Playlists out. */
     playlists: PlaylistRepository? = null,
     onPlaylists: () -> Unit = {},
+    /** Local library search (Music ▸ Search); null leaves Search out. */
+    onSearch: (() -> Unit)? = null,
 ) {
     val songs by repository.songs.collectAsStateWithLifecycle()
     val actions by repository.pendingActions.collectAsStateWithLifecycle()
@@ -116,6 +123,7 @@ fun MusicScreen(
     val playlistArt = remember(playlistList) { playlistList.orEmpty().flatMap { it.covers.take(2) }.distinct().take(8) }
     val entries = buildList {
         actions.forEach { add(MenuEntry(it.note, MenuPreview.None, { onSourceAction(it.action) }, leading = PodiumSymbol.Lock, chevron = false)) }
+        if (onSearch != null) add(MenuEntry("Search", MenuPreview.Instrument, onSearch, leading = PodiumSymbol.Search))
         add(MenuEntry("Cover Flow", MenuPreview.Carousel(albumArt), onCoverFlow))
         add(MenuEntry("Albums", MenuPreview.Artwork(albumArt), onAlbums))
         add(MenuEntry("Artists", if (artistArt.isEmpty()) MenuPreview.None else MenuPreview.Artwork(artistArt, round = true), onArtists))
@@ -126,9 +134,15 @@ fun MusicScreen(
     PaperMenu(entries, "music")
 }
 
+private sealed interface SongsRow {
+    data object Sort : SongsRow
+    data class Song(val track: Track, val index: Int) : SongsRow
+}
+
 /**
- * Every song from every library source, A to Z. Center plays the list from the focused song;
- * long-press Center offers Play next / Add to Up Next.
+ * Every song from every library source, in [sortOrder]. When [onSortOrder] is provided, a "Sort"
+ * row at the top opens the order picker (and mirrors Settings ▸ Songs order). Center plays the list
+ * from the focused song; long-press Center offers Play next / Add to Up Next / Add to playlist.
  */
 @Composable
 fun SongsScreen(
@@ -136,15 +150,44 @@ fun SongsScreen(
     onPlay: (tracks: List<Track>, index: Int) -> Unit,
     onPlayNext: (Track) -> Unit,
     onAddToQueue: (Track) -> Unit,
+    sortOrder: SongSortOrder = SongSortOrder.TITLE_ASC,
+    onSortOrder: ((SongSortOrder) -> Unit)? = null,
 ) {
     val state by repository.songs.collectAsStateWithLifecycle()
     val actions by repository.pendingActions.collectAsStateWithLifecycle()
     val insets = LocalScreenInsets.current
-    val tracks = (state as? LibraryState.Ready)?.tracks.orEmpty()
+    val overlay = LocalOverlayHost.current
+    val rawTracks = (state as? LibraryState.Ready)?.tracks.orEmpty()
+    val tracks = remember(rawTracks, sortOrder) { LibrarySort.sortTracks(rawTracks, sortOrder) }
+    val rows = remember(tracks, onSortOrder != null) {
+        buildList {
+            if (onSortOrder != null && tracks.isNotEmpty()) add(SongsRow.Sort)
+            tracks.forEachIndexed { index, track -> add(SongsRow.Song(track, index)) }
+        }
+    }
     val focus = rememberFocusListState("songs")
     val menu = songMenu(onPlayNext, onAddToQueue)
-    val showMenu: (Int) -> Unit = { index -> tracks.getOrNull(index)?.let(menu) }
-    ListInputEffect(focus, onActivate = { onPlay(tracks, it) }, onLongPress = showMenu)
+    val openSort: () -> Unit = {
+        if (onSortOrder != null) {
+            overlay.show(
+                MenuSpec(
+                    "Sort: ${sortOrder.label}",
+                    SongSortOrder.entries.map { order ->
+                        MenuAction(order.label, note = if (order == sortOrder) "Current" else null) { onSortOrder(order) }
+                    },
+                ),
+            )
+        }
+    }
+    val activate: (Int) -> Unit = { index ->
+        when (val row = rows.getOrNull(index)) {
+            SongsRow.Sort -> openSort()
+            is SongsRow.Song -> onPlay(tracks, row.index)
+            null -> Unit
+        }
+    }
+    val showMenu: (Int) -> Unit = { index -> (rows.getOrNull(index) as? SongsRow.Song)?.let { menu(it.track) } }
+    ListInputEffect(focus, onActivate = activate, onLongPress = showMenu)
 
     when {
         state is LibraryState.Loading -> LoadingScreen("Reading your music")
@@ -152,22 +195,35 @@ fun SongsScreen(
             MessageState(PodiumSymbol.Note, "No songs yet", noMusicMessage(actions.isNotEmpty()))
         }
         else -> FocusList(
-            items = tracks,
+            items = rows,
             state = focus,
-            key = { it.id.value },
+            key = { row ->
+                when (row) {
+                    SongsRow.Sort -> "sort"
+                    is SongsRow.Song -> row.track.id.value
+                }
+            },
             contentPadding = insets.listPadding(),
-            onActivate = { onPlay(tracks, it) },
+            onActivate = activate,
             onLongPress = showMenu,
-            preview = { track -> MenuPreview.Artwork(listOfNotNull(track.artwork?.uri)) },
+            preview = { row ->
+                when (row) {
+                    SongsRow.Sort -> MenuPreview.Instrument
+                    is SongsRow.Song -> MenuPreview.Artwork(listOfNotNull(row.track.artwork?.uri))
+                }
+            },
             modifier = Modifier.fillMaxSize(),
-        ) { track, _, focused ->
-            TrackRow(
-                title = track.title,
-                subtitle = track.artistDisplay,
-                focused = focused,
-                artworkUri = track.artwork?.uri,
-                trailing = formatDuration(track.durationMs),
-            )
+        ) { row, _, focused ->
+            when (row) {
+                SongsRow.Sort -> MenuRow("Sort", focused, value = sortOrder.label, showChevron = false)
+                is SongsRow.Song -> TrackRow(
+                    title = row.track.title,
+                    subtitle = row.track.artistDisplay,
+                    focused = focused,
+                    artworkUri = row.track.artwork?.uri,
+                    trailing = formatDuration(row.track.durationMs),
+                )
+            }
         }
     }
 }

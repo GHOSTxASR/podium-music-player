@@ -33,13 +33,14 @@ import java.io.File
     exportSchema = true,
     // v2 (D-34) only adds the ONLINE tables; v3 (D-35) adds online_history.served_by (nullable);
     // v4 (D-36) adds track_equivalence; v5 (D-38) adds track.media_kind (default SONG); v6 (D-106)
-    // adds the LOCAL playlist tables.
+    // adds the LOCAL playlist tables; v7 adds track.added_at (nullable) for date-added sorting.
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
+        AutoMigration(from = 6, to = 7),
     ],
 )
 abstract class PodiumDatabase : RoomDatabase() {
@@ -51,7 +52,7 @@ abstract class PodiumDatabase : RoomDatabase() {
     abstract fun localPlaylists(): LocalPlaylistDao
 
     companion object {
-        const val VERSION = 6
+        const val VERSION = 7
         const val FILE_NAME = "podium.db"
 
         /**

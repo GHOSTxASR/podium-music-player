@@ -32,6 +32,8 @@ data class Track(
      * nothing silently treats a video as a song (YOUTUBE_MUSIC_ARCHITECTURE.md §4).
      */
     val kind: MediaKind = MediaKind.SONG,
+    /** When the song was added to its library (epoch milliseconds), if the source reports it. */
+    val addedAtMs: Long? = null,
 ) {
     init {
         require(id.sourceId == source.sourceId) { "Track id $id must belong to source ${source.sourceId}" }
