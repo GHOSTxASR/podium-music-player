@@ -2367,3 +2367,31 @@ The listener asked for AETHER's lyrics libraries, its Latin letters, and no lyri
   doesn't pass. On the phone: Latin letters over invented Korean lines, and "Videos play without
   lyrics" for an official music video, seen as described (LYRICS_ARCHITECTURE.md §15). Not checked on the
   phone: the libraries' live answers there, the Continuous line in Latin letters, the settings page.
+
+### D-117 · Local library search and song sorting (2026-12-18)
+
+Local music could only be browsed alphabetically with no way to search or reorder songs, even though
+`LibraryStore.search` and SQLite FTS5 (`track_fts`) already existed in `core:database`.
+
+- **Music ▸ Search (`Dest.Search`).** Added as the top entry in `Music` (`PodiumSymbol.Search`),
+  mirroring `Online ▸ Search`: a `PaperTextField` at the top of a `FocusList`, mini player tucked
+  away while open, keyboard requested only for a fresh empty query and cleared when the Wheel turns.
+  `DatabaseLibraryRepository.search` runs `LibraryStore.search` (FTS5 BM25-ranked prefix matches on
+  `title`, `artist`, `album`) first, supplements with accent-folded substring matches, and returns
+  matching local songs (preview + "More songs"), albums and artists. Keeps LOCAL and ONLINE strictly
+  separate (D-34).
+- **Song sorting (`SongSortOrder`, `LibrarySort`).** Pure Kotlin enum and single-pass sorter in
+  `core:model`: Title (A–Z), Title (Z–A), Recently added, Oldest added, Artist (A–Z), Album (A–Z),
+  and Year (newest), ignoring accents and leading articles (`LibraryGrouping.sortKey`). Persisted in
+  `SharedPrefsDeviceSettings` (`song_sort`), accessible both from a top `Sort` row in `Music ▸ Songs`
+  (native `GlassMenu`) and from `Settings ▸ Songs order` right after `Music folders`. Playing from
+  `Songs` queues the sorted list.
+- **Date added (schema v7).** `LocalMusicSource` reads `MediaStore.Audio.Media.DATE_ADDED` (falling
+  back to `DATE_MODIFIED`) into `Track.addedAtMs`. `TrackEntity` appends nullable `added_at`
+  (`AutoMigration(from = 6, to = 7)`, exported `7.json`). `TrackMapping.contentHash` keeps the v4
+  hash unchanged when `addedAt == null` while updating existing rows on the next sync once real
+  timestamps arrive.
+- **Verified.** `LibrarySortTest`, `LocalSearchTest`, `MigrationTest` (including v6→v7),
+  `SchemaV5Test`, `PaperLayoutTest` (`glass-music`, `glass-songs`, `carbon-search`), `:app` unit
+  tests, `lintVitalRelease`, and signed release APK installed and tested on Android 14 (TECNO POVA 5).
+

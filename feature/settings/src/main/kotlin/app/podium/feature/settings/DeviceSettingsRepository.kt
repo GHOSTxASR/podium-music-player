@@ -2,6 +2,7 @@ package app.podium.feature.settings
 
 import app.podium.core.designsystem.shell.DeviceAppearance
 import app.podium.core.interaction.HapticProfile
+import app.podium.core.model.SongSortOrder
 import app.podium.player.api.AudioEffects
 import app.podium.player.api.EqualizerSettings
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,6 +105,11 @@ interface DeviceSettingsRepository {
 
     fun setNostalgicNowPlaying(enabled: Boolean) {}
 
+    /** How Music ▸ Songs orders local songs. */
+    val songSortOrder: StateFlow<SongSortOrder> get() = DefaultSongSortOrder
+
+    fun setSongSortOrder(order: SongSortOrder) {}
+
     fun setAppearance(appearance: DeviceAppearance)
     fun setPreview(appearance: DeviceAppearance?)
     fun setStartupSound(enabled: Boolean)
@@ -118,3 +124,4 @@ private val Off: StateFlow<Boolean> = MutableStateFlow(false)
 private val On: StateFlow<Boolean> = MutableStateFlow(true)
 
 private val NO_LIBRARIES_OFF = MutableStateFlow(emptySet<String>())
+private val DefaultSongSortOrder: StateFlow<SongSortOrder> = MutableStateFlow(SongSortOrder.TITLE_ASC)

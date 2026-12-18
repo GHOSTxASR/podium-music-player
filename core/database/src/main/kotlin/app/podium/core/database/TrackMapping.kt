@@ -72,6 +72,7 @@ internal object TrackMapping {
             contentHash = 0,
             updatedAt = now,
             mediaKind = track.kind.name,
+            addedAt = track.addedAtMs,
         )
         return base.copy(contentHash = contentHash(base))
     }
@@ -85,8 +86,12 @@ internal object TrackMapping {
      * upgraded library is never rewritten just because the column appeared.
      */
     fun contentHash(e: TrackEntity): Int {
-        val h = e.copy(inLibrary = true, removedAt = null, contentHash = 0, updatedAt = 0).hashCode()
-        return if (e.mediaKind == SONG) (h - SONG.hashCode()) * INVERSE_OF_31 else h
+        var h = e.copy(inLibrary = true, removedAt = null, contentHash = 0, updatedAt = 0).hashCode()
+        if (e.addedAt == null) {
+            h *= INVERSE_OF_31
+            if (e.mediaKind == SONG) h = (h - SONG.hashCode()) * INVERSE_OF_31
+        }
+        return h
     }
 
     private const val SONG = "SONG"
@@ -117,6 +122,7 @@ internal object TrackMapping {
             availability = decodeAvailability(e.availability),
             routes = e.routes.split(',').filter { it.isNotEmpty() }.mapNotNull { runCatching { PlaybackRoute.valueOf(it) }.getOrNull() }.toSet(),
             kind = runCatching { MediaKind.valueOf(e.mediaKind) }.getOrDefault(MediaKind.SONG),
+            addedAtMs = e.addedAt,
         )
     }
 

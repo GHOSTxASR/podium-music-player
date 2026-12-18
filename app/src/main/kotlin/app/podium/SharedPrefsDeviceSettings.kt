@@ -13,6 +13,7 @@ import app.podium.core.designsystem.theme.VirtualDisplay
 import app.podium.core.designsystem.type.DisplayFont
 import app.podium.core.designsystem.type.LyricsFont
 import app.podium.core.interaction.HapticProfile
+import app.podium.core.model.SongSortOrder
 import app.podium.feature.settings.DeviceSettingsRepository
 import app.podium.player.api.AudioEffects
 import app.podium.player.api.EqualizerPreset
@@ -158,6 +159,14 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         prefs.edit { putBoolean(KEY_NOSTALGIC, enabled) }
     }
 
+    private val _songSortOrder = MutableStateFlow(enumOf(prefs.getString(KEY_SONG_SORT, null), SongSortOrder.TITLE_ASC))
+    override val songSortOrder: StateFlow<SongSortOrder> = _songSortOrder.asStateFlow()
+
+    override fun setSongSortOrder(order: SongSortOrder) {
+        _songSortOrder.value = order
+        prefs.edit { putString(KEY_SONG_SORT, order.name) }
+    }
+
     override fun setAutoplay(enabled: Boolean) {
         _autoplay.value = enabled
         prefs.edit { putBoolean(KEY_AUTOPLAY, enabled) }
@@ -287,6 +296,7 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         const val KEY_SOUND = "startup_sound"
         const val KEY_HIDE_TRAY = "hide_now_playing_tray"
         const val KEY_NOSTALGIC = "nostalgic_now_playing"
+        const val KEY_SONG_SORT = "song_sort"
         const val KEY_DISPLAY = "display_theme"
         const val KEY_HAPTICS = "haptics"
         const val KEY_HAPTIC_PROFILE = "haptic_profile"

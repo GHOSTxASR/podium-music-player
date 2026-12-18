@@ -7,6 +7,7 @@ import app.podium.core.database.StoredAlbum
 import app.podium.core.database.StoredArtist
 import app.podium.core.model.AlbumId
 import app.podium.core.model.ArtistId
+import app.podium.core.model.LibrarySort
 import app.podium.core.model.SourceId
 import app.podium.feature.library.AlbumDetail
 import app.podium.feature.library.ArtistDetail
@@ -14,11 +15,14 @@ import app.podium.feature.library.LibraryAlbum
 import app.podium.feature.library.LibraryArtist
 import app.podium.feature.library.LibraryRepository
 import app.podium.feature.library.LibraryState
+import app.podium.feature.library.LocalLibrarySearch
+import app.podium.feature.library.LocalSearchResults
 import app.podium.feature.library.SourceAction
 import app.podium.player.api.TrackCatalog
 import app.podium.sources.api.Capability
 import app.podium.sources.api.SourceRegistry
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +34,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -37,6 +42,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The library from the database (D-31). Each usable library source is synced into [store] in the
@@ -115,6 +121,30 @@ class DatabaseLibraryRepository(
     override fun artist(id: ArtistId): Flow<ArtistDetail?> = scoped { ids ->
         settled(ids, store.artist(id).map { detail -> detail?.takeIf { d -> d.tracks.any { it.id.sourceId in ids } } }) { it == null }
             .map { it?.let { d -> ArtistDetail(artist(d.artist), d.albums.map(::album), d.tracks) } }
+    }
+
+    /**
+     * Fast local search: SQLite FTS5 (`track_fts`) ranks title/artist/album prefix matches first,
+     * supplemented with accent-folded substring matches and matching local albums & artists.
+     */
+    override suspend fun search(query: String): LocalSearchResults {
+        val tokens = LibrarySort.searchTokens(query)
+        if (tokens.isEmpty()) return LocalSearchResults()
+        val ids = readScope.value.orEmpty()
+        if (ids.isEmpty()) return LocalSearchResults()
+        val ftsTracks = store.search(query, ids, limit = LocalLibrarySearch.MAX_TRACKS)
+        val allTracks = (songs.value as? LibraryState.Ready)?.tracks.orEmpty()
+        val allAlbums = store.albums(ids).first().map(::album)
+        val allArtists = store.artists(ids).first().map(::artist)
+        return withContext(Dispatchers.Default) {
+            LocalLibrarySearch.matchInMemory(
+                tokens = tokens,
+                tracks = allTracks,
+                albums = allAlbums,
+                artists = allArtists,
+                prioritizedTracks = ftsTracks,
+            )
+        }
     }
 
     /**

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Local library search (D-117):** Music ▸ Search searches your local songs, albums and artists as you type, backed by the library database's SQLite FTS5 index (`track_fts`) with accent-insensitive matching and Wheel-friendly keyboard hand-off.
+- **Sort local songs (D-117):** Music ▸ Songs has a Sort row at the top (mirrored in Settings ▸ Songs order) to order local songs by Title (A–Z / Z–A), Recently added, Oldest added, Artist (A–Z), Album (A–Z) or Year (newest). Playing a song queues the list in the active order.
+
 ## [2.0.0] - 2026-12-14
 
 ### Added

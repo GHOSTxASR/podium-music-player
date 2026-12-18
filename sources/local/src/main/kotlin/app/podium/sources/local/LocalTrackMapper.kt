@@ -37,6 +37,8 @@ data class MediaStoreRow(
     val sizeBytes: Long?,
     /** Folder relative to the storage root, slash-terminated ("Music/Albums/"); null if unknown. */
     val relativePath: String? = null,
+    /** When Android's MediaStore first saw the file (epoch seconds); null if unknown. */
+    val dateAddedSec: Long? = null,
 )
 
 /** MediaStore row → provider-neutral Track. Everything MediaStore reports is treated as a *claim*. */
@@ -67,6 +69,7 @@ object LocalTrackMapper {
             advertisedQualities = listOfNotNull(claimedQuality(row.mimeType, row.bitrate)),
             availability = Availability.Playable,
             routes = setOf(PlaybackRoute.DIRECT),
+            addedAtMs = row.dateAddedSec?.takeIf { it > 0L }?.times(1_000L),
         )
     }
 

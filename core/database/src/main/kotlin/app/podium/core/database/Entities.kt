@@ -81,10 +81,14 @@ data class TrackEntity(
     @ColumnInfo(name = "content_hash") val contentHash: Int,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**
-     * Schema v5: song, music video, video or episode (core.model.MediaKind). Must stay the last
-     * property: [TrackMapping.contentHash] relies on it to keep songs' hashes as they were in v4.
+     * Schema v5: song, music video, video or episode (core.model.MediaKind).
      */
     @ColumnInfo(name = "media_kind", defaultValue = "SONG") val mediaKind: String = "SONG",
+    /**
+     * Schema v7: when the song was added to its library (epoch ms), if reported by the source.
+     * Kept last so [TrackMapping.contentHash] preserves the v4 hash when null.
+     */
+    @ColumnInfo(name = "added_at") val addedAt: Long? = null,
 )
 
 /** Derived from the songs at sync time; owned by one source, rebuilt with it. */
